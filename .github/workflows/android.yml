@@ -27,10 +27,10 @@ jobs:
           gradle-version: '8.13'
 
       - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace --no-daemon
 
       - name: Record Paparazzi screenshots
-        run: gradle recordPaparazziDebug --stacktrace
+        run: gradle recordPaparazziDebug --stacktrace --no-daemon
 
       - name: Zip Paparazzi snapshots
         run: |
