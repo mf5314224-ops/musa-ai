@@ -71,10 +71,10 @@ interface AgentLedgerDao {
     suspend fun getDoneStepKeys(runId: String): List<String>
 
     @Query("UPDATE agent_steps SET status = :status, resultJson = :result, finishedAtMs = :finishedAtMs WHERE idempotencyKey = :key")
-    suspend fun updateStepResult(key: String, status: String, result: String, finishedAtMs: Long)
+    suspend fun updateStepResult(key: String, status: String, result: String, finishedAtMs: Long): Int
 
     @Query("UPDATE agent_runs SET status = :status, updatedAtMs = :updatedAtMs WHERE runId = :runId")
-    suspend fun updateRunStatus(runId: String, status: String, updatedAtMs: Long)
+    suspend fun updateRunStatus(runId: String, status: String, updatedAtMs: Long): Int
 
     @Query("SELECT * FROM agent_runs WHERE runId = :runId LIMIT 1")
     suspend fun getRun(runId: String): AgentRunEntity?
@@ -83,10 +83,10 @@ interface AgentLedgerDao {
     suspend fun getIncompleteRuns(): List<AgentRunEntity>
 
     @Query("DELETE FROM agent_steps WHERE runId IN (SELECT runId FROM agent_runs WHERE createdAtMs < :beforeMs)")
-    suspend fun deleteStepsBefore(beforeMs: Long)
+    suspend fun deleteStepsBefore(beforeMs: Long): Int
 
     @Query("DELETE FROM agent_runs WHERE createdAtMs < :beforeMs")
-    suspend fun deleteRunsBefore(beforeMs: Long)
+    suspend fun deleteRunsBefore(beforeMs: Long): Int
 }
 
 @Database(
