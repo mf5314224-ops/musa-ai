@@ -16,8 +16,8 @@ android {
         applicationId = "com.musa.ai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 4
+        versionName = "2.2.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -88,6 +88,9 @@ dependencies {
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
+    // Phase 3.0 — OkHttp for the Gemini Live WebSocket (full-duplex voice).
+    // 4.12.0 is the stable release; no other new dependency is allowed.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.11.1")
