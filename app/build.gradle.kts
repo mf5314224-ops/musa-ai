@@ -4,7 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.devtools.ksp") version "2.0.21-1.0.25"
+    id("com.google.devtools.ksp") version "2.4.0-1.0.24"
     id("app.cash.paparazzi") version "1.3.5"
 }
 
@@ -57,18 +57,11 @@ android {
 }
 
 dependencies {
-    // Force every Kotlin library onto Kotlin 2.0.21 metadata. The LiteRT-LM
-    // library (0.19.1) was compiled with Kotlin 2.4, so without this Gradle
-    // pulls kotlin-stdlib/reflect 2.4.0 and kotlinx-coroutines 2.2.0 metadata
-    // onto the classpath, which crashes the Kotlin 2.0.21 compiler's FIR
-    // checker ("source must not be null" in ChatScreen.kt) during
-    // compileDebugKotlin. Forcing 2.0.21 / 1.8.1 keeps all metadata readable.
-    constraints {
-        implementation("org.jetbrains.kotlin:kotlin-stdlib:2.0.21")
-        implementation("org.jetbrains.kotlin:kotlin-reflect:2.0.21")
-        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
-        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    }
+    // No version constraints on Kotlin libraries: litertlm-android 0.19.1
+    // carries Kotlin 2.4 metadata, so the project compiler is Kotlin 2.4.0
+    // and reads every library's metadata natively. (Constraints were tried
+    // before — they cannot downgrade a library's own compiled metadata, so
+    // the 2.0.21 compiler still failed on litertlm-android itself.)
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.5")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.5")
