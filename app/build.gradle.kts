@@ -1,0 +1,106 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("app.cash.paparazzi") version "1.3.5"
+}
+
+android {
+    namespace = "com.musa.ai"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.musa.ai"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0.0"
+
+        vectorDrawables {
+            useSupportLibrary = true
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        compose = true
+    }
+    composeOptions {
+        kotlinCompilerExtensionVersion = "2.0.0"
+    }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.5")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.5")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation(platform("androidx.compose:compose-bom:2024.09.00"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Google's on-device LLM runtime (LiteRT-LM). Model files (.litertlm) are
+    // downloaded at runtime into the app's private storage, never bundled.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.11.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("app.cash.paparazzi:paparazzi:1.3.5")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// The Robolectric test worker is a forked JVM: it needs the egress proxy
+// settings explicitly (Gradle's own proxy config does not reach it).
+// Credentials are read from the existing Gradle proxy config, not hardcoded.
+tasks.withType<Test>().configureEach {
+    val proxyProps = Properties().apply {
+        val candidates = listOf(
+            file("/home/hatch/.gradle/gradle.properties"),
+            file("/root/.gradle/gradle.properties")
+        )
+        val f = candidates.firstOrNull { it.exists() }
+        if (f != null) f.inputStream().use { load(it) }
+    }
+    val proxyUser = proxyProps.getProperty("systemProp.https.proxyUser", "hatch-runtime")
+    val proxyPass = proxyProps.getProperty("systemProp.https.proxyPassword", "")
+    systemProperty("https.proxyHost", "hatch-egress-proxy")
+    systemProperty("https.proxyPort", "3128")
+    systemProperty("https.proxyUser", proxyUser)
+    systemProperty("https.proxyPassword", proxyPass)
+    systemProperty("http.proxyHost", "hatch-egress-proxy")
+    systemProperty("http.proxyPort", "3128")
+    systemProperty("http.proxyUser", proxyUser)
+    systemProperty("http.proxyPassword", proxyPass)
+    systemProperty("java.net.preferIPv4Stack", "true")
+}
