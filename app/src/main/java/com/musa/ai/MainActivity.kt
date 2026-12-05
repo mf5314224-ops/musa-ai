@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.musa.ai.voice.VoiceScreen
 
 val MusaBackground = Color(0xFFF4F6F9)
 val MusaCard = Color(0xFFFFFFFF)
@@ -52,6 +53,36 @@ fun MusaApp() {
                 color = MaterialTheme.colorScheme.background
             ) {
                 when {
+                    // Phase 3.0 — voice first, then dashboard: both stay
+                    // visible even while a benchmark nav task toggles
+                    // showSettings underneath (navigateTo never clears them).
+                    ui.showVoice -> VoiceScreen(
+                        apiKey = ui.geminiKey,
+                        onBack = { vm.toggleVoice(false) },
+                        onOpenSettings = {
+                            vm.toggleVoice(false)
+                            vm.toggleSettings(true)
+                        }
+                    )
+                    ui.showDashboard -> ProofDashboardScreen(
+                        snapshot = ui.metricsSnapshot,
+                        benchmarkResults = ui.benchmarkResults,
+                        benchmarkRunning = ui.benchmarkRunning,
+                        onBack = { vm.toggleDashboard(false) },
+                        onRunBenchmark = { vm.runBenchmark() }
+                    )
+                    ui.showMemory -> MemoryScreen(
+                        state = ui,
+                        onBack = { vm.toggleMemory(false) },
+                        onDeleteTip = { vm.deleteTip(it) },
+                        onAddTip = { trigger, wrong, correct ->
+                            vm.addTip(trigger, wrong, correct)
+                        },
+                        onDeleteMacro = { vm.deleteMacro(it) },
+                        onRunMacro = { vm.runMacro(it) },
+                        onSaveLastRunAsMacro = { vm.saveLastRunAsMacro(it) },
+                        onSearchMemory = { vm.searchMemory(it) }
+                    )
                     ui.showSettings -> SettingsScreen(
                         state = ui,
                         onBack = { vm.toggleSettings(false) },
@@ -75,7 +106,11 @@ fun MusaApp() {
                         onInputChange = { vm.setInput(it) },
                         onSend = { vm.send() },
                         onNewChat = { vm.newChat() },
-                        onOpenSettings = { vm.toggleSettings(true) }
+                        onOpenSettings = { vm.toggleSettings(true) },
+                        onOpenMemory = { vm.toggleMemory(true) },
+                        onOpenVoice = { vm.toggleVoice(true) },
+                        onOpenDashboard = { vm.toggleDashboard(true) },
+                        onCorrect = { id, text -> vm.recordCorrection(id, text) }
                     )
                 }
             }

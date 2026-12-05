@@ -21,17 +21,25 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +55,11 @@ fun ChatScreen(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onNewChat: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenMemory: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    onOpenDashboard: () -> Unit = {},
+    onCorrect: (Long, String) -> Unit = { _, _ -> }
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(state.messages.size) {
@@ -96,6 +108,16 @@ fun ChatScreen(
                     )
             )
             Spacer(modifier = Modifier.width(12.dp))
+            TextButton(onClick = onOpenMemory) {
+                Text(text = "الذاكرة", fontSize = 14.sp, color = MusaAccent)
+            }
+            // Phase 3.0 — voice entry point + proof dashboard entry.
+            TextButton(onClick = onOpenDashboard) {
+                Text(text = "لوحة الإثبات", fontSize = 14.sp, color = MusaAccent)
+            }
+            IconButton(onClick = onOpenVoice) {
+                Icon(Icons.Filled.Mic, contentDescription = "المحادثة الصوتية")
+            }
             IconButton(onClick = onNewChat) {
                 Icon(Icons.Filled.Add, contentDescription = "محادثة جديدة")
             }
@@ -125,7 +147,7 @@ fun ChatScreen(
                 }
             }
             items(state.messages) { message ->
-                MessageBubble(message)
+                MessageBubble(message, onCorrect = onCorrect)
             }
             if (state.isGenerating && state.messages.lastOrNull()?.isStreaming != true) {
                 item {
@@ -183,8 +205,13 @@ fun ChatScreen(
 }
 
 @Composable
-fun MessageBubble(message: ChatMessage) {
+fun MessageBubble(
+    message: ChatMessage,
+    onCorrect: ((Long, String) -> Unit)? = null
+) {
     val isUser = message.role == Role.USER
+    var correcting by remember { mutableStateOf(false) }
+    var correctionText by remember { mutableStateOf("") }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.Start else Arrangement.End
@@ -216,6 +243,42 @@ fun MessageBubble(message: ChatMessage) {
                         modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp
                     )
+                }
+                // Phase 2.1 — correct a model reply: the correction becomes
+                // a learned tip so the same mistake is not repeated.
+                if (!isUser && !message.isStreaming && onCorrect != null) {
+                    if (correcting) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = correctionText,
+                            onValueChange = { correctionText = it },
+                            placeholder = { Text("اكتب التصحيح…") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 3
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Button(onClick = {
+                                if (correctionText.isNotBlank()) {
+                                    onCorrect(message.id, correctionText)
+                                    correctionText = ""
+                                    correcting = false
+                                }
+                            }) {
+                                Text("حفظ التصحيح")
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedButton(onClick = {
+                                correcting = false
+                                correctionText = ""
+                            }) {
+                                Text("إلغاء")
+                            }
+                        }
+                    } else {
+                        TextButton(onClick = { correcting = true }) {
+                            Text("✎ تصحيح")
+                        }
+                    }
                 }
             }
         }
