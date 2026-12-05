@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Phase 3.0 — full-duplex voice (Gemini Live). Recording only works
+         while the app is in the foreground on MagicOS; the voice screen is
+         foreground-only and stops cleanly on pause/back. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
     <application
         android:name=".MusaApplication"
         android:allowBackup="true"
