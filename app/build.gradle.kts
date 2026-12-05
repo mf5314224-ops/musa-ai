@@ -4,7 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.devtools.ksp") version "2.4.0-1.0.24"
+    id("com.google.devtools.ksp") version "2.3.10"
     id("app.cash.paparazzi") version "1.3.5"
 }
 
