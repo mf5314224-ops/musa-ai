@@ -8,7 +8,6 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
-import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
@@ -82,11 +81,14 @@ class LlmEngine(private val context: Context) {
                     )
                     BackendChoice.CPU_ONLY -> Backend.CPU()
                 }
-                if (backendChoice == BackendChoice.AUTO_GPU) {
-                    // Multi-Token Prediction: speculative decoding, recommended
-                    // for GPU backends by Google.
-                    ExperimentalFlags.enableSpeculativeDecoding = true
-                }
+                // NOTE (2026-12-05, device-verified): do NOT enable speculative
+                // decoding here. It is a global flag and it makes Engine
+                // creation fail with "embedding_lookup != nullptr" on the
+                // litert-community Qwen3 files, because those files carry no
+                // multi-token-prediction draft weights. The flag poisoned all
+                // three backends (GPU, NPU, CPU) since it is never reset.
+                // Speculative decoding stays off until a model that ships an
+                // MTP draft is used.
                 Engine.setNativeMinLogSeverity(LogSeverity.ERROR)
                 val config = EngineConfig(
                     modelPath = modelFile.absolutePath,
