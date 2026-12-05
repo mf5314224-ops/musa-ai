@@ -10,7 +10,43 @@ import com.musa.ai.agent.Subgoal
 import com.musa.ai.agent.SubgoalStatus
 import com.musa.ai.agent.TaskProgress
 import com.musa.ai.data.AgentLedger
+import com.musa.ai.data.AgentRunEntity
+import com.musa.ai.data.AgentStepEntity
+import com.musa.ai.metrics.BenchmarkResult
+import com.musa.ai.metrics.GroundingChecks
+import com.musa.ai.metrics.aggregateSnapshot
+import com.musa.ai.metrics.cloudCostEstimate
+import com.musa.ai.metrics.mean
+import com.musa.ai.metrics.onDeviceCostPerTaskUsd
+import com.musa.ai.metrics.percentile
+import com.musa.ai.metrics.scoreBenchmark
+import com.musa.ai.metrics.successRate
+import com.musa.ai.memory.ChecklistDao
+import com.musa.ai.memory.ChecklistItemEntity
+import com.musa.ai.memory.ChecklistUiItem
+import com.musa.ai.memory.MacroDao
+import com.musa.ai.memory.MacroEntity
+import com.musa.ai.memory.MacroStep
+import com.musa.ai.memory.MemoryDao
+import com.musa.ai.memory.MemoryEntity
+import com.musa.ai.memory.MemoryStore
+import com.musa.ai.memory.TipDao
+import com.musa.ai.memory.TipEntity
+import com.musa.ai.memory.VECTOR_DIM
+import com.musa.ai.memory.WorkingMemory
+import com.musa.ai.memory.cosineSimilarity
+import com.musa.ai.memory.deserializeMacroSteps
+import com.musa.ai.memory.extractKeywords
+import com.musa.ai.memory.hashedVector
+import com.musa.ai.memory.isCorrectionMessage
+import com.musa.ai.memory.normalizeArabic
+import com.musa.ai.memory.parseAgentAction
+import com.musa.ai.memory.serializeMacroSteps
+import com.musa.ai.memory.tipMatches
+import com.musa.ai.memory.vectorFromJson
+import com.musa.ai.memory.vectorToJson
 import com.musa.ai.privacy.PiiRedactor
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -425,5 +461,571 @@ class PlannerTest {
     fun parsePercentage_arabicWordsWork() {
         val parsed = planner.parsePercentage("كم 15 بالمئة من 850")
         assertEquals(15.0 to 850.0, parsed)
+    }
+}
+
+// ---- Phase 2.1 tests: three-tier memory, learning, macros ----
+
+class VectorMemoryTest {
+
+    @Test
+    fun hashedVector_identicalTexts_scoreNearOne() {
+        val a = hashedVector("القاهرة هي عاصمة مصر")
+        val b = hashedVector("القاهرة هي عاصمة مصر")
+        assertEquals(1.0, cosineSimilarity(a, b), 0.001)
+    }
+
+    @Test
+    fun hashedVector_unrelatedTexts_scoreLow() {
+        val a = hashedVector("القاهرة هي عاصمة مصر")
+        val b = hashedVector("وصفة كعكة الشوكولاتة بالفرن")
+        assertTrue(cosineSimilarity(a, b) < 0.5)
+    }
+
+    @Test
+    fun hashedVector_emptyText_isZeroVector() {
+        val v = hashedVector("")
+        assertTrue(v.all { it == 0f })
+        assertEquals(0.0, cosineSimilarity(v, hashedVector("القاهرة")), 0.0)
+    }
+
+    @Test
+    fun vectorJson_roundTrip_preservesSimilarity() {
+        val original = hashedVector("احسب خمسة عشر بالمئة من ثمانمئة")
+        val restored = vectorFromJson(vectorToJson(original))
+        assertEquals(1.0, cosineSimilarity(original, restored), 0.001)
+    }
+
+    @Test
+    fun vectorDimension_is128() {
+        assertEquals(128, hashedVector("اختبار").size)
+        assertEquals(VECTOR_DIM, hashedVector("اختبار").size)
+    }
+}
+
+class TipMatchingTest {
+
+    @Test
+    fun normalizeArabic_alefFormsAreEqual() {
+        assertEquals(normalizeArabic("أحمد"), normalizeArabic("احمد"))
+        assertEquals(normalizeArabic("إلى"), normalizeArabic("الى"))
+        assertEquals(normalizeArabic("مدرسة"), normalizeArabic("مدرسه"))
+    }
+
+    @Test
+    fun tipMatches_arabicAlefNormalization() {
+        assertTrue(tipMatches("احمد", "قال أحمد إن القاهرة جميلة"))
+        assertTrue(tipMatches("القاهره", "ما هي عاصمة القاهرة؟"))
+    }
+
+    @Test
+    fun tipMatches_noMatchForUnrelatedPrompt() {
+        assertFalse(tipMatches("باريس", "ما هي عاصمة مصر؟"))
+        assertFalse(tipMatches("احسب", "ما هي عاصمة مصر؟"))
+    }
+
+    @Test
+    fun extractKeywords_picksDistinctiveWords() {
+        val keywords = extractKeywords("احسب خمسة عشر بالمئة من ثمانمئة")
+        assertTrue(keywords.contains("احسب"))
+        assertFalse(keywords.contains("من"))
+    }
+
+    @Test
+    fun isCorrectionMessage_detectsArabicCorrections() {
+        assertTrue(isCorrectionMessage("لا الصح القاهرة"))
+        assertTrue(isCorrectionMessage("غلط، الإجابة القاهرة"))
+        assertTrue(isCorrectionMessage("المفروض تكون القاهرة"))
+        assertFalse(isCorrectionMessage("ما هي عاصمة مصر؟"))
+    }
+}
+
+/** In-memory fakes for the Room DAOs: pure JVM, no Android framework. */
+
+private class FakeTipDao : TipDao {
+    val tips = mutableListOf<TipEntity>()
+    private var nextId = 1L
+
+    override suspend fun insert(tip: TipEntity): Long {
+        val saved = tip.copy(id = nextId++)
+        tips.add(saved)
+        return saved.id
+    }
+
+    override suspend fun getAll(): List<TipEntity> = tips.toList()
+
+    override suspend fun findDuplicate(trigger: String, correct: String): TipEntity? =
+        tips.firstOrNull { it.triggerKeywords == trigger && it.correctBehavior == correct }
+
+    override suspend fun updateUse(id: Long, useCount: Int, lastUsedMs: Long): Int {
+        val index = tips.indexOfFirst { it.id == id }
+        if (index < 0) return 0
+        tips[index] = tips[index].copy(useCount = useCount, lastUsedMs = lastUsedMs)
+        return 1
+    }
+
+    override suspend fun deleteById(id: Long): Int =
+        if (tips.removeIf { it.id == id }) 1 else 0
+}
+
+private class StubChecklistDao : ChecklistDao {
+    override suspend fun insert(item: ChecklistItemEntity): Long = 0L
+    override suspend fun getForRun(runId: String): List<ChecklistItemEntity> = emptyList()
+    override suspend fun getRecent(limit: Int): List<ChecklistItemEntity> = emptyList()
+    override suspend fun deleteForRun(runId: String): Int = 0
+    override suspend fun updateStatus(id: Long, status: String, updatedAtMs: Long): Int = 0
+}
+
+private class FakeMemoryDao : MemoryDao {
+    val memories = mutableListOf<MemoryEntity>()
+    private var nextId = 1L
+
+    override suspend fun insert(memory: MemoryEntity): Long {
+        val saved = memory.copy(id = nextId++)
+        memories.add(saved)
+        return saved.id
+    }
+
+    override suspend fun getAll(): List<MemoryEntity> = memories.toList()
+
+    override suspend fun count(): Int = memories.size
+
+    override suspend fun deleteOlderThan(beforeMs: Long): Int {
+        val removed = memories.count { it.createdAtMs < beforeMs }
+        memories.removeIf { it.createdAtMs < beforeMs }
+        return removed
+    }
+
+    override suspend fun deleteByIds(ids: List<Long>): Int {
+        val removed = memories.count { it.id in ids }
+        memories.removeIf { it.id in ids }
+        return removed
+    }
+
+    override suspend fun deleteById(id: Long): Int =
+        if (memories.removeIf { it.id == id }) 1 else 0
+}
+
+private class StubMemoryDao : MemoryDao {
+    override suspend fun insert(memory: MemoryEntity): Long = 0L
+    override suspend fun getAll(): List<MemoryEntity> = emptyList()
+    override suspend fun count(): Int = 0
+    override suspend fun deleteOlderThan(beforeMs: Long): Int = 0
+    override suspend fun deleteByIds(ids: List<Long>): Int = 0
+    override suspend fun deleteById(id: Long): Int = 0
+}
+
+private class FakeMacroDao : MacroDao {
+    val macros = mutableListOf<MacroEntity>()
+    private var nextId = 1L
+
+    override suspend fun insert(macro: MacroEntity): Long {
+        val saved = macro.copy(id = nextId++)
+        macros.add(saved)
+        return saved.id
+    }
+
+    override suspend fun getAll(): List<MacroEntity> = macros.toList()
+
+    override suspend fun getById(macroId: Long): MacroEntity? =
+        macros.firstOrNull { it.id == macroId }
+
+    override suspend fun deleteById(id: Long): Int =
+        if (macros.removeIf { it.id == id }) 1 else 0
+}
+
+private class StubMacroDao : MacroDao {
+    override suspend fun insert(macro: MacroEntity): Long = 0L
+    override suspend fun getAll(): List<MacroEntity> = emptyList()
+    override suspend fun getById(macroId: Long): MacroEntity? = null
+    override suspend fun deleteById(id: Long): Int = 0
+}
+
+class CorrectionIdempotencyTest {
+
+    private fun store(tipDao: TipDao = FakeTipDao()): MemoryStore =
+        MemoryStore(StubChecklistDao(), tipDao, StubMemoryDao(), StubMacroDao(), null)
+
+    @Test
+    fun recordCorrection_twice_doesNotDuplicateTip() = runBlocking {
+        val tipDao = FakeTipDao()
+        val memoryStore = store(tipDao)
+        val first = memoryStore.recordCorrection(
+            "ما هي عاصمة مصر؟", "الإسكندرية", "القاهرة هي العاصمة"
+        )
+        val second = memoryStore.recordCorrection(
+            "ما هي عاصمة مصر؟", "الإسكندرية", "القاهرة هي العاصمة"
+        )
+        assertEquals(first, second)
+        assertEquals(1, memoryStore.listTips().size)
+    }
+
+    @Test
+    fun findMatchingTips_findsTipByKeyword() = runBlocking {
+        val memoryStore = store()
+        memoryStore.recordTip("القاهره عاصمه", "الإسكندرية", "القاهرة هي العاصمة")
+        val matched = memoryStore.findMatchingTips("ما هي عاصمة القاهرة؟")
+        assertEquals(1, matched.size)
+        assertEquals("القاهرة هي العاصمة", matched[0].correctBehavior)
+    }
+
+    @Test
+    fun applyTips_marksTipUsed() = runBlocking {
+        val memoryStore = store()
+        memoryStore.recordTip("القاهره", "الإسكندرية", "القاهرة هي العاصمة")
+        val matched = memoryStore.applyTips("ما هي عاصمة القاهرة؟")
+        assertEquals(1, matched.size)
+        assertEquals(1, memoryStore.listTips()[0].useCount)
+    }
+}
+
+class ArchivalRecallTest {
+
+    @Test
+    fun recall_returnsMostSimilarFirst() = runBlocking {
+        val memoryStore = MemoryStore(
+            StubChecklistDao(), FakeTipDao(), FakeMemoryDao(), StubMacroDao(), null
+        )
+        memoryStore.remember("القاهرة هي عاصمة مصر")
+        memoryStore.remember("وصفة كعكة الشوكولاتة بالفرن")
+        val results = memoryStore.recall("ما هي عاصمة مصر؟")
+        assertTrue(results.isNotEmpty())
+        assertEquals("القاهرة هي عاصمة مصر", results[0].text)
+    }
+
+    @Test
+    fun recall_emptyQuery_returnsEmpty() = runBlocking {
+        val memoryStore = MemoryStore(
+            StubChecklistDao(), FakeTipDao(), FakeMemoryDao(), StubMacroDao(), null
+        )
+        memoryStore.remember("القاهرة هي عاصمة مصر")
+        assertEquals(emptyList<com.musa.ai.memory.MemoryRecall>(), memoryStore.recall(""))
+    }
+}
+
+class MacroSerializationTest {
+
+    @Test
+    fun macroSteps_roundTrip_preservesSteps() {
+        val steps = listOf(
+            MacroStep("calc-1", "Calculate(a=5.0, op=+, b=3.0)"),
+            MacroStep("reply-1", "Reply(prompt=ما هي عاصمة مصر؟)")
+        )
+        assertEquals(steps, deserializeMacroSteps(serializeMacroSteps(steps)))
+    }
+
+    @Test
+    fun macroSteps_roundTrip_handlesSpecialCharacters() {
+        val steps = listOf(
+            MacroStep("reply-1", "Reply(prompt=قال: \"مرحباً\"\nسطر جديد: مع نقطتين)")
+        )
+        assertEquals(steps, deserializeMacroSteps(serializeMacroSteps(steps)))
+    }
+
+    @Test
+    fun macroSteps_emptyRoundTrip() {
+        assertEquals(emptyList<MacroStep>(), deserializeMacroSteps(serializeMacroSteps(emptyList())))
+        assertEquals(emptyList<MacroStep>(), deserializeMacroSteps(""))
+    }
+
+    @Test
+    fun parseAgentAction_parsesCalculate() {
+        val action = parseAgentAction("Calculate(a=5.0, op=+, b=3.0)")
+        assertTrue(action is AgentAction.Calculate)
+        val calc = action as AgentAction.Calculate
+        assertEquals(5.0, calc.a, 0.0)
+        assertEquals("+", calc.op)
+        assertEquals(3.0, calc.b, 0.0)
+    }
+
+    @Test
+    fun parseAgentAction_parsesReplyAndCurrentTime() {
+        val reply = parseAgentAction("Reply(prompt=ما هي عاصمة مصر؟)")
+        assertEquals(AgentAction.Reply("ما هي عاصمة مصر؟"), reply)
+        assertEquals(AgentAction.CurrentTime, parseAgentAction("CurrentTime"))
+    }
+
+    @Test
+    fun parseAgentAction_unknownReturnsNull() {
+        assertNull(parseAgentAction("FlyToTheMoon(x=1)"))
+        assertNull(parseAgentAction("Calculate(a=5)"))
+    }
+}
+
+class MacroStoreTest {
+
+    @Test
+    fun recordFromRun_storesLedgerStepsAsMacro() = runBlocking {
+        val macroDao = FakeMacroDao()
+        val steps = listOf(
+            AgentStepEntity(
+                "k1", "run-1", 0, "calc-1",
+                "Calculate(a=5.0, op=+, b=3.0)", "DONE", "8", 1, 0L, 1L
+            )
+        )
+        val memoryStore = MemoryStore(
+            StubChecklistDao(), FakeTipDao(), StubMemoryDao(), macroDao
+        ) { _ -> steps }
+        val id = memoryStore.recordFromRun("run-1", "حساب تجريبي")
+        assertTrue(id != null)
+        val saved = memoryStore.getMacro(id!!)
+        assertEquals("حساب تجريبي", saved?.name)
+        val savedSteps = deserializeMacroSteps(saved!!.stepsJson)
+        assertEquals(1, savedSteps.size)
+        assertEquals("calc-1", savedSteps[0].stepName)
+        assertEquals("Calculate(a=5.0, op=+, b=3.0)", savedSteps[0].argsJson)
+    }
+
+    @Test
+    fun recordFromRun_emptyRun_returnsNull() = runBlocking {
+        val memoryStore = MemoryStore(
+            StubChecklistDao(), FakeTipDao(), StubMemoryDao(), FakeMacroDao()
+        ) { _ -> emptyList() }
+        assertNull(memoryStore.recordFromRun("run-empty", "فارغ"))
+    }
+}
+
+class PlannerTipsTest {
+
+    private val planner = Planner()
+
+    @Test
+    fun plan_withTips_prependsNoteToReply() {
+        val plan = planner.plan("ما هي عاصمة مصر؟", tips = listOf("قل القاهرة دائماً"))
+        val action = plan.subgoals[0].action as AgentAction.Reply
+        assertTrue(action.prompt.contains("قل القاهرة دائماً"))
+        assertTrue(action.prompt.contains("ما هي عاصمة مصر؟"))
+    }
+
+    @Test
+    fun plan_withoutTips_isUnchanged() {
+        val plan = planner.plan("ما هي عاصمة مصر؟")
+        val action = plan.subgoals[0].action as AgentAction.Reply
+        assertEquals("ما هي عاصمة مصر؟", action.prompt)
+    }
+
+    @Test
+    fun plan_withTips_doesNotChangeToolActions() {
+        val plan = planner.plan("احسب 5 + 3", tips = listOf("نصيحة"))
+        assertTrue(plan.subgoals[0].action is AgentAction.Calculate)
+    }
+}
+
+class WorkingMemoryTest {
+
+    @Test
+    fun workingMemory_tracksSubgoalStatuses() {
+        val wm = WorkingMemory()
+        wm.startRun(
+            listOf(
+                ChecklistUiItem("حساب 5 + 3", "PENDING"),
+                ChecklistUiItem("عرض النتيجة", "PENDING")
+            )
+        )
+        assertEquals(2, wm.items.size)
+        wm.markStarted("حساب 5 + 3")
+        assertEquals("IN_PROGRESS", wm.items[0].status)
+        wm.markDone("حساب 5 + 3")
+        assertEquals("DONE", wm.items[0].status)
+        assertEquals("PENDING", wm.items[1].status)
+        wm.markFailed("عرض النتيجة")
+        assertEquals("FAILED", wm.items[1].status)
+    }
+}
+
+// ---- Phase 3.0 tests: metrics math, snapshot aggregation, benchmark, grounding, cost ----
+
+class MetricsMathTest {
+
+    private val values = listOf(10L, 20L, 30L, 40L, 50L, 60L, 70L, 80L, 90L, 100L)
+
+    @Test
+    fun percentile_p50IsMedianByNearestRank() {
+        assertEquals(50L, percentile(values, 50.0))
+    }
+
+    @Test
+    fun percentile_p90IsNinthOfTen() {
+        assertEquals(90L, percentile(values, 90.0))
+    }
+
+    @Test
+    fun percentile_p100IsMaxAndP0IsMin() {
+        assertEquals(100L, percentile(values, 100.0))
+        assertEquals(10L, percentile(values, 0.0))
+    }
+
+    @Test
+    fun percentile_emptyListIsNull() {
+        assertNull(percentile(emptyList(), 50.0))
+    }
+
+    @Test
+    fun percentile_singleValueAlwaysReturnsIt() {
+        assertEquals(42L, percentile(listOf(42L), 90.0))
+    }
+
+    @Test
+    fun mean_averageOfKnownValues() {
+        assertEquals(55.0, mean(values), 0.001)
+        assertNull(mean(emptyList()))
+    }
+
+    @Test
+    fun successRate_threeOfFourIs075() {
+        assertEquals(0.75, successRate(3, 4), 0.001)
+        assertEquals(1.0, successRate(5, 5), 0.0)
+        assertEquals(0.0, successRate(0, 0), 0.0)
+        assertEquals(0.0, successRate(0, 7), 0.0)
+    }
+}
+
+class MetricsSnapshotTest {
+
+    private fun run(id: String, status: String) =
+        AgentRunEntity(id, "هدف $id", status, 1000L, 2000L)
+
+    private fun step(key: String, status: String, started: Long, finished: Long?) =
+        AgentStepEntity(key, "run-1", 0, key, "{}", status, null, 1, started, finished)
+
+    @Test
+    fun aggregateSnapshot_countsRunsStepsAndLatencies() {
+        val snapshot = aggregateSnapshot(
+            runs = listOf(run("run-1", "DONE"), run("run-2", "FAILED")),
+            steps = listOf(
+                step("k1", "DONE", 1000L, 1500L), // 500
+                step("k2", "DONE", 2000L, 2600L), // 600
+                step("k3", "DONE", 3000L, 3400L), // 400
+                step("k4", "FAILED", 4000L, 4100L) // 100
+            ),
+            firstResponseLatencies = listOf(1200L, 800L),
+            runDurations = listOf(5000L, 3000L),
+            voiceLatencies = listOf(4360L)
+        )
+        assertEquals(2, snapshot.runsTotal)
+        assertEquals(1, snapshot.runsCompleted)
+        assertEquals(4, snapshot.stepsTotal)
+        assertEquals(3, snapshot.stepsDone)
+        assertEquals(0.75, snapshot.successRate, 0.001)
+        assertEquals(400L, snapshot.stepLatencyP50Ms)
+        assertEquals(600L, snapshot.stepLatencyP90Ms)
+        assertEquals(400.0, snapshot.stepLatencyMeanMs!!, 0.001)
+        assertEquals(4000.0, snapshot.runDurationMeanMs!!, 0.001)
+        assertEquals(800L, snapshot.firstResponseLatencyMs)
+        assertEquals(1000.0, snapshot.firstResponseLatencyMeanMs!!, 0.001)
+        assertEquals(4360L, snapshot.voiceFirstAudioLatencyMs)
+        assertFalse(snapshot.isEmpty)
+    }
+
+    @Test
+    fun aggregateSnapshot_emptyLedger_isEmptyWithNullLatencies() {
+        val snapshot = aggregateSnapshot(
+            runs = emptyList(),
+            steps = emptyList(),
+            firstResponseLatencies = emptyList(),
+            runDurations = emptyList(),
+            voiceLatencies = emptyList()
+        )
+        assertTrue(snapshot.isEmpty)
+        assertEquals(0.0, snapshot.successRate, 0.0)
+        assertNull(snapshot.stepLatencyP50Ms)
+        assertNull(snapshot.stepLatencyP90Ms)
+        assertNull(snapshot.stepLatencyMeanMs)
+        assertNull(snapshot.firstResponseLatencyMs)
+    }
+
+    @Test
+    fun aggregateSnapshot_unfinishedStepHasNoLatency() {
+        val snapshot = aggregateSnapshot(
+            runs = listOf(run("run-1", "RUNNING")),
+            steps = listOf(step("k1", "RUNNING", 1000L, null)),
+            firstResponseLatencies = emptyList(),
+            runDurations = emptyList(),
+            voiceLatencies = emptyList()
+        )
+        assertNull(snapshot.stepLatencyP50Ms)
+        assertEquals(0, snapshot.stepsDone)
+    }
+}
+
+class BenchmarkScoringTest {
+
+    private fun result(id: String, passed: Boolean) =
+        BenchmarkResult(id, "مهمة $id", passed, 1000L, "ملخص")
+
+    @Test
+    fun scoreBenchmark_countsPasses() {
+        val score = scoreBenchmark(
+            listOf(result("a", true), result("b", true), result("c", false))
+        )
+        assertEquals(2, score.passed)
+        assertEquals(3, score.total)
+        assertEquals(2.0 / 3.0, score.passRate, 0.001)
+    }
+
+    @Test
+    fun scoreBenchmark_allPassIsOne() {
+        val score = scoreBenchmark(listOf(result("a", true), result("b", true)))
+        assertEquals(1.0, score.passRate, 0.0)
+    }
+
+    @Test
+    fun scoreBenchmark_emptyIsZero() {
+        val score = scoreBenchmark(emptyList())
+        assertEquals(0, score.passed)
+        assertEquals(0.0, score.passRate, 0.0)
+    }
+}
+
+class GroundingCheckTest {
+
+    @Test
+    fun resolve_exactLabelFindsElement() {
+        assertEquals("settings-btn", GroundingChecks.resolve("زر الإعدادات")?.id)
+        assertEquals("send-btn", GroundingChecks.resolve("زر الإرسال")?.id)
+        assertEquals("mic-btn", GroundingChecks.resolve("زر الميكروفون")?.id)
+    }
+
+    @Test
+    fun resolve_unknownPromptIsNull() {
+        assertNull(GroundingChecks.resolve("زر غير موجود"))
+        assertNull(GroundingChecks.resolve(""))
+        assertNull(GroundingChecks.resolve("   "))
+    }
+
+    @Test
+    fun score_allBuiltInChecksHit() {
+        // The built-in checks use the exact labels of the static element
+        // list, so they all resolve to their expected element.
+        val score = GroundingChecks.score()
+        assertEquals(GroundingChecks.CHECKS.size, score.total)
+        assertEquals(score.total, score.hits)
+        assertEquals(1.0, score.hitRate, 0.0)
+    }
+
+    @Test
+    fun score_wrongExpectedElementIsAMiss() {
+        val score = GroundingChecks.score(
+            listOf(
+                com.musa.ai.metrics.GroundingCheck("زر الإعدادات", "send-btn")
+            )
+        )
+        assertEquals(0, score.hits)
+        assertEquals(1, score.total)
+    }
+}
+
+class CostMathTest {
+
+    @Test
+    fun cloudCostEstimate_oneMillionTokensAtHalfDollar() {
+        assertEquals(0.5, cloudCostEstimate(1_000_000L, 0.5), 0.0)
+        assertEquals(0.05, cloudCostEstimate(100_000L, 0.5), 0.001)
+        assertEquals(0.0, cloudCostEstimate(0L, 0.5), 0.0)
+    }
+
+    @Test
+    fun onDeviceCost_isAlwaysZero() {
+        assertEquals(0.0, onDeviceCostPerTaskUsd(), 0.0)
     }
 }
