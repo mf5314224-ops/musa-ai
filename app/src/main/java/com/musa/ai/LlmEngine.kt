@@ -24,24 +24,6 @@ import java.net.URL
 /** NPU is used only as an automatic fallback (GPU → NPU → CPU); it is not a user-facing choice. */
 enum class BackendChoice { AUTO_GPU, CPU_ONLY, NPU }
 
-fun stripThinkBlocks(text: String): String {
-    // Safety net: thinking models normally deliver reasoning on a separate
-    // channel, but if a <think>...</think> block ever leaks into the text,
-    // hide it from the user.
-    var out = text
-    while (true) {
-        val start = out.indexOf("<think>")
-        if (start < 0) break
-        val end = out.indexOf("</think>", start)
-        out = if (end < 0) {
-            out.substring(0, start)
-        } else {
-            out.substring(0, start) + out.substring(end + "</think>".length)
-        }
-    }
-    return out.trim()
-}
-
 /** The assistant's identity, in Egyptian Arabic. */
 const val SYSTEM_PROMPT =
     "أنت موسى، مساعد ذكي يعمل بالكامل على هاتف المستخدم نفسه بدون إنترنت. " +
@@ -138,7 +120,9 @@ class LlmEngine(private val context: Context) {
 
     /**
      * Streams the model's reply token by token. onToken receives the running
-     * full text (after think-block stripping). onDone receives timing stats.
+     * full text, already passed through [ThinkStreamParser], so thinking
+     * content never reaches the UI — not even for one frame. onDone receives
+     * timing stats (chars is the RAW generated length, thinking included).
      */
     suspend fun generateStreaming(
         model: ModelInfo,
@@ -150,6 +134,14 @@ class LlmEngine(private val context: Context) {
     ) {
         val startMs = System.currentTimeMillis()
         val sb = StringBuilder()
+        // Patch 1: the parser buffers the head of the stream while it is
+        // unclassified (a thinking draft with Thinking ON carries no opening
+        // <think> tag — the old stripThinkBlocks stripped nothing). One
+        // parser per generation; expectThinking is true only when this
+        // generation actually asked for thinking on a thinking-capable model.
+        val thinkParser = ThinkStreamParser(
+            expectThinking = thinkingEnabled && model.thinkingCapable
+        )
         try {
             val conv = ensureConversation(model, thinkingEnabled)
             withContext(Dispatchers.Default) {
@@ -159,10 +151,13 @@ class LlmEngine(private val context: Context) {
                         val chunk = message.toString()
                         if (chunk.isNotEmpty()) {
                             sb.append(chunk)
-                            onToken(stripThinkBlocks(sb.toString()))
+                            onToken(thinkParser.feed(chunk))
                         }
                     }
             }
+            // Flush: if thinking was expected but no think block ever
+            // arrived, the whole buffered head is the answer — show it now.
+            onToken(thinkParser.finish())
             val elapsed = System.currentTimeMillis() - startMs
             onDone(GenStats(elapsedMs = elapsed, chars = sb.length))
         } catch (e: CancellationException) {

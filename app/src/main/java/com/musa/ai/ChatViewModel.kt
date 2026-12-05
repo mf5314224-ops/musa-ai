@@ -782,7 +782,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     .collectLatest { update ->
                         when (update) {
                             is GenerationUpdate.Token -> {
-                                if (!firstTokenRecorded) {
+                                // Patch 1: the parser emits "" while it
+                                // buffers a thinking draft — that is not a
+                                // first token. Record latency only for the
+                                // first non-empty visible update.
+                                if (!firstTokenRecorded && update.fullText.isNotEmpty()) {
                                     firstTokenRecorded = true
                                     metricsStore.recordFirstResponseLatency(
                                         System.currentTimeMillis() - sendStartMs
