@@ -4,6 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
     id("app.cash.paparazzi") version "1.3.5"
 }
 
@@ -15,8 +16,8 @@ android {
         applicationId = "com.musa.ai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -56,6 +57,18 @@ android {
 }
 
 dependencies {
+    // Force every Kotlin library onto Kotlin 2.0.21 metadata. The LiteRT-LM
+    // library (0.19.1) was compiled with Kotlin 2.4, so without this Gradle
+    // pulls kotlin-stdlib/reflect 2.4.0 and kotlinx-coroutines 2.2.0 metadata
+    // onto the classpath, which crashes the Kotlin 2.0.21 compiler's FIR
+    // checker ("source must not be null" in ChatScreen.kt) during
+    // compileDebugKotlin. Forcing 2.0.21 / 1.8.1 keeps all metadata readable.
+    constraints {
+        implementation("org.jetbrains.kotlin:kotlin-stdlib:2.0.21")
+        implementation("org.jetbrains.kotlin:kotlin-reflect:2.0.21")
+        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    }
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.5")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.5")
@@ -70,6 +83,10 @@ dependencies {
     // Google's on-device LLM runtime (LiteRT-LM). Model files (.litertlm) are
     // downloaded at runtime into the app's private storage, never bundled.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
+    // Room — durable agent ledger (checkpoint + idempotency per step).
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.11.1")
