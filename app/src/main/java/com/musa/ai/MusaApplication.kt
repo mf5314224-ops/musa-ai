@@ -4,6 +4,7 @@ import android.app.Application
 import com.musa.ai.data.AgentLedger
 import com.musa.ai.memory.MemoryStore
 import com.musa.ai.metrics.MetricsStore
+import com.musa.ai.privacy.PiiRedactor
 
 /**
  * Application class: owns the application-scoped singletons.
