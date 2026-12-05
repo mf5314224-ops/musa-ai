@@ -82,9 +82,12 @@ dependencies {
     // downloaded at runtime into the app's private storage, never bundled.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.19.1")
     // Room — durable agent ledger (checkpoint + idempotency per step).
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // 2.8.5 (not 2.6.1): Room 2.6.1's KSP processor crashes on Kotlin 2.4 /
+    // KSP 2.3 with "unexpected jvm signature V" while processing @Query
+    // methods; 2.8.5 is the latest 2.x release and is built for KSP 2.3.
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.11.1")
