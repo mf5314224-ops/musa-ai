@@ -35,8 +35,35 @@ class Planner {
      * Decompose [goal] into subgoals, starting from [startRoute].
      * Navigation goals get a UTG route first (Agent+P: solve the route
      * symbolically before the LLM sees the task).
+     *
+     * Phase 2.1: [tips] are correct behaviors learned from past
+     * corrections whose triggers matched this goal. When present they
+     * are prepended as a note to Reply subgoals only — tool subgoals
+     * are deterministic and must not change. With no tips the plan is
+     * exactly the Phase 2.0 plan.
      */
-    fun plan(goal: String, startRoute: AppScreen = AppScreen.CHAT): AgentPlan {
+    fun plan(
+        goal: String,
+        startRoute: AppScreen = AppScreen.CHAT,
+        tips: List<String> = emptyList()
+    ): AgentPlan {
+        val base = planInternal(goal, startRoute)
+        if (tips.isEmpty()) return base
+        val note = "ملاحظات من تصحيحات سابقة (التزم بها):\n" +
+            tips.joinToString("\n") { "- $it" }
+        return base.copy(
+            subgoals = base.subgoals.map { subgoal ->
+                val action = subgoal.action
+                if (action is AgentAction.Reply) {
+                    subgoal.copy(action = action.copy(prompt = "$note\n\n${action.prompt}"))
+                } else {
+                    subgoal
+                }
+            }
+        )
+    }
+
+    private fun planInternal(goal: String, startRoute: AppScreen): AgentPlan {
         val text = goal.trim()
         val lower = text.lowercase()
 

@@ -1,6 +1,8 @@
 package com.musa.ai.agent
 
 import com.musa.ai.data.AgentLedger
+import com.musa.ai.memory.ChecklistUiItem
+import com.musa.ai.memory.WorkingMemory
 
 /**
  * AgentRunner (PocketPal `AgentRunner` pattern): owns ONE agent run.
@@ -25,7 +27,13 @@ class AgentRunner(
     private val ledger: AgentLedger,
     /** Current visible state, supplied by the host (ViewModel). */
     private val currentScreenState: () -> ScreenState,
-    private val onEvent: (AgentEvent) -> Unit = {}
+    private val onEvent: (AgentEvent) -> Unit = {},
+    /**
+     * Phase 2.1 — Tier 1 working memory. When supplied, the runner
+     * updates the live checklist as subgoals start/finish. The loop
+     * semantics are unchanged: this is observation only.
+     */
+    private val workingMemory: WorkingMemory? = null
 ) {
 
     companion object {
@@ -37,16 +45,19 @@ class AgentRunner(
 
     /**
      * Run [goal] from [startRoute]. When [resumeRunId] is given, completed
-     * steps of that run are skipped (checkpoint & resume).
+     * steps of that run are skipped (checkpoint & resume). When
+     * [fixedPlan] is given (macro replay), it is used instead of planning
+     * — the loop itself is identical.
      */
     suspend fun run(
         goal: String,
         startRoute: AppScreen = AppScreen.CHAT,
-        resumeRunId: String? = null
+        resumeRunId: String? = null,
+        fixedPlan: AgentPlan? = null
     ): AgentRunResult {
         val startMs = System.currentTimeMillis()
         val runId = resumeRunId ?: ledger.beginRun(goal)
-        var progress = planner.plan(goal, startRoute).toProgress()
+        var progress = (fixedPlan ?: planner.plan(goal, startRoute)).toProgress()
 
         // Resume: mark already-completed steps as DONE so they are skipped.
         if (resumeRunId != null) {
@@ -58,6 +69,11 @@ class AgentRunner(
                 }
             )
         }
+
+        // Phase 2.1 — publish the plan as the live working checklist.
+        workingMemory?.startRun(
+            progress.subgoals.map { ChecklistUiItem(it.description, it.status.name) }
+        )
 
         var consecutiveNoChange = 0
         var replanned = false
@@ -71,6 +87,7 @@ class AgentRunner(
             )
             progress = progress.withStatus(subgoal.id, SubgoalStatus.IN_PROGRESS)
             onEvent(AgentEvent.StepStarted(subgoal.description))
+            workingMemory?.markStarted(subgoal.description)
 
             // Record the intent BEFORE the side effect (LangGraph rule).
             val argsJson = subgoal.action.toString()
@@ -79,6 +96,7 @@ class AgentRunner(
                 progress = progress.withStatus(subgoal.id, SubgoalStatus.DONE)
                 stepsDone++
                 onEvent(AgentEvent.StepDone(subgoal.description, "تم تخطيها — كانت منجزة من قبل."))
+                workingMemory?.markDone(subgoal.description)
                 return@repeat
             }
 
@@ -98,12 +116,14 @@ class AgentRunner(
                     progress = progress.withStatus(subgoal.id, SubgoalStatus.DONE)
                     stepsDone++
                     onEvent(AgentEvent.StepDone(subgoal.description, result.text))
+                    workingMemory?.markDone(subgoal.description)
                 }
                 is Reflection.NoChange -> {
                     consecutiveNoChange++
                     ledger.recordFailure(intent.key, reflection.detail)
                     progress = progress.withStatus(subgoal.id, SubgoalStatus.FAILED)
                     onEvent(AgentEvent.StepFailed(subgoal.description, reflection.detail))
+                    workingMemory?.markFailed(subgoal.description)
                     if (consecutiveNoChange >= MAX_CONSECUTIVE_NO_CHANGE) {
                         if (!replanned) {
                             replanned = true
@@ -111,6 +131,11 @@ class AgentRunner(
                             onEvent(AgentEvent.Replanned("الشاشة لم تتغير مرتين متتاليتين — إعادة التخطيط."))
                             val newPlan = planner.replan(progress, subgoal.id, reflection.detail)
                             progress = newPlan.toProgress()
+                            workingMemory?.startRun(
+                                progress.subgoals.map {
+                                    ChecklistUiItem(it.description, it.status.name)
+                                }
+                            )
                         } else {
                             return finish(
                                 runId, goal, progress, completed = false,
@@ -124,6 +149,7 @@ class AgentRunner(
                     ledger.recordFailure(intent.key, reflection.error)
                     progress = progress.withStatus(subgoal.id, SubgoalStatus.FAILED)
                     onEvent(AgentEvent.StepFailed(subgoal.description, reflection.error))
+                    workingMemory?.markFailed(subgoal.description)
                     return finish(
                         runId, goal, progress, completed = false,
                         summary = "توقفت المهمة عند خطوة «${subgoal.description}»: ${reflection.error}",
