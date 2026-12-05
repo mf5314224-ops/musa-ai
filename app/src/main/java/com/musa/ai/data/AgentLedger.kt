@@ -10,6 +10,14 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.musa.ai.memory.ChecklistDao
+import com.musa.ai.memory.ChecklistItemEntity
+import com.musa.ai.memory.MacroDao
+import com.musa.ai.memory.MacroEntity
+import com.musa.ai.memory.MemoryDao
+import com.musa.ai.memory.MemoryEntity
+import com.musa.ai.memory.TipDao
+import com.musa.ai.memory.TipEntity
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -79,6 +87,16 @@ interface AgentLedgerDao {
     @Query("SELECT * FROM agent_runs WHERE runId = :runId LIMIT 1")
     suspend fun getRun(runId: String): AgentRunEntity?
 
+    // Phase 3.0 — full ledger reads for the in-app metrics snapshot.
+    @Query("SELECT * FROM agent_runs ORDER BY createdAtMs DESC")
+    suspend fun getAllRuns(): List<AgentRunEntity>
+
+    @Query("SELECT * FROM agent_steps ORDER BY startedAtMs ASC")
+    suspend fun getAllSteps(): List<AgentStepEntity>
+
+    @Query("SELECT * FROM agent_runs WHERE status = 'DONE' ORDER BY updatedAtMs DESC LIMIT 1")
+    suspend fun getLastDoneRun(): AgentRunEntity?
+
     @Query("SELECT * FROM agent_runs WHERE status = 'RUNNING' ORDER BY createdAtMs DESC")
     suspend fun getIncompleteRuns(): List<AgentRunEntity>
 
@@ -90,12 +108,23 @@ interface AgentLedgerDao {
 }
 
 @Database(
-    entities = [AgentRunEntity::class, AgentStepEntity::class],
-    version = 1,
+    entities = [
+        AgentRunEntity::class,
+        AgentStepEntity::class,
+        ChecklistItemEntity::class,
+        TipEntity::class,
+        MemoryEntity::class,
+        MacroEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class MusaDatabase : RoomDatabase() {
     abstract fun agentLedgerDao(): AgentLedgerDao
+    abstract fun checklistDao(): ChecklistDao
+    abstract fun tipDao(): TipDao
+    abstract fun memoryDao(): MemoryDao
+    abstract fun macroDao(): MacroDao
 }
 
 /** Result of recording an intent: the key, and whether it was already done. */
@@ -118,6 +147,18 @@ class AgentLedger(context: Context) {
         .build()
 
     private val dao: AgentLedgerDao = db.agentLedgerDao()
+
+    /** Phase 2.1 — the memory DAOs live on the same Room database. */
+    fun checklistDao(): ChecklistDao = db.checklistDao()
+
+    fun tipDao(): TipDao = db.tipDao()
+
+    fun memoryDao(): MemoryDao = db.memoryDao()
+
+    fun macroDao(): MacroDao = db.macroDao()
+
+    /** Id of the most recently completed run, for "save last run as macro". */
+    suspend fun lastDoneRunId(): String? = dao.getLastDoneRun()?.runId
 
     /** Start a run and return its id. */
     suspend fun beginRun(goal: String): String {
@@ -183,6 +224,12 @@ class AgentLedger(context: Context) {
         dao.getDoneStepKeys(runId).toSet()
 
     suspend fun getStepsForRun(runId: String): List<AgentStepEntity> = dao.getStepsForRun(runId)
+
+    /** Phase 3.0 — all runs / steps, for the metrics snapshot. */
+    suspend fun getAllRuns(): List<AgentRunEntity> = dao.getAllRuns()
+
+    /** Phase 3.0 — all steps, for the metrics snapshot. */
+    suspend fun getAllSteps(): List<AgentStepEntity> = dao.getAllSteps()
 
     suspend fun getIncompleteRuns(): List<AgentRunEntity> = dao.getIncompleteRuns()
 
