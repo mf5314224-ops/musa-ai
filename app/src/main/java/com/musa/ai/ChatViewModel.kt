@@ -4,9 +4,22 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.musa.ai.agent.AgentAction
+import com.musa.ai.agent.AgentEvent
+import com.musa.ai.agent.AgentRunner
+import com.musa.ai.agent.AppScreen
+import com.musa.ai.agent.Operator
+import com.musa.ai.agent.Planner
+import com.musa.ai.agent.Reflector
+import com.musa.ai.agent.ScreenState
+import com.musa.ai.data.AgentLedger
+import com.musa.ai.privacy.PiiRedactor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -51,7 +64,17 @@ data class ChatUiState(
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("musa_ai_prefs", Context.MODE_PRIVATE)
-    private val engine = LlmEngine(application)
+
+    // Application-scoped singletons (Phase 2.0). The fallbacks only run
+    // when the ViewModel is created with a plain Application (tests).
+    private val repository: LlmEngineRepository =
+        (application as? MusaApplication)?.llmRepository ?: LlmEngineRepository(application)
+    private val ledger: AgentLedger =
+        (application as? MusaApplication)?.agentLedger ?: AgentLedger(application)
+    private val redactor: PiiRedactor =
+        (application as? MusaApplication)?.piiRedactor ?: PiiRedactor()
+    private val planner = Planner()
+
     private var nextId = 1L
 
     private val _ui = MutableStateFlow(
@@ -91,9 +114,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(showSettings = show) }
     }
 
+    /** Navigation target for the agent loop (UTG route execution). */
+    fun navigateTo(route: AppScreen) {
+        when (route) {
+            AppScreen.SETTINGS -> _ui.update { it.copy(showSettings = true) }
+            // Chat and Download share the "not settings" branch in
+            // MainActivity: Download shows only when no model is
+            // downloaded and cloud is off; otherwise Chat shows.
+            AppScreen.CHAT, AppScreen.DOWNLOAD -> _ui.update { it.copy(showSettings = false) }
+        }
+    }
+
     fun selectModel(model: ModelInfo) {
         prefs.edit().putString("selected_model", model.id).apply()
-        engine.unload()
+        repository.unload()
         _ui.update {
             it.copy(
                 selectedModel = model,
@@ -105,13 +139,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBackend(backend: BackendChoice) {
         prefs.edit().putString("backend", backend.name).apply()
-        engine.unload()
+        repository.unload()
         _ui.update { it.copy(backend = backend, engineState = EngineState.NOT_LOADED) }
     }
 
     fun setThinking(enabled: Boolean) {
         prefs.edit().putBoolean("thinking", enabled).apply()
-        engine.newConversation()
+        repository.newSession()
         _ui.update { it.copy(thinkingEnabled = enabled) }
     }
 
@@ -127,14 +161,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteModel(model: ModelInfo) {
         val ctx = getApplication<Application>()
-        if (_ui.value.selectedModel.id == model.id) engine.unload()
+        if (_ui.value.selectedModel.id == model.id) repository.unload()
         ModelManager.deleteModel(ctx, model)
         refreshDownloaded()
         _ui.update { it.copy(engineState = EngineState.NOT_LOADED) }
     }
 
     fun newChat() {
-        engine.newConversation()
+        repository.newSession()
         _ui.update { it.copy(messages = emptyList()) }
     }
 
@@ -180,18 +214,158 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val userMsg = ChatMessage(id = nextId++, role = Role.USER, text = prompt)
         _ui.update { it.copy(messages = it.messages + userMsg, input = "", isGenerating = true) }
 
-        if (state.cloudEnabled && state.geminiKey.isNotBlank()) {
+        // Agent tasks (calculation, percentage, time, navigation) run
+        // through the Planner → Operator → Reflector loop; open questions
+        // go to normal chat (on-device or cloud).
+        val plan = planner.plan(prompt, currentRoute())
+        val isPureChat = plan.subgoals.size == 1 &&
+            plan.subgoals[0].action is AgentAction.Reply
+        if (!isPureChat) {
+            runAgentTask(prompt)
+        } else if (state.cloudEnabled && state.geminiKey.isNotBlank()) {
             sendViaCloud(prompt)
         } else {
             sendOnDevice(prompt)
         }
     }
 
+    /**
+     * Run a goal through the agent loop (Phase 2.0). Progress is streamed
+     * into one model message; the ledger checkpoints every step, so a
+     * resumed run skips what is already done.
+     */
+    fun runAgentTask(goal: String) {
+        val agentMsg = ChatMessage(
+            id = nextId++, role = Role.MODEL, text = "جارٍ تنفيذ المهمة…",
+            isStreaming = true, source = Source.ON_DEVICE
+        )
+        _ui.update { it.copy(messages = it.messages + agentMsg) }
+        val startRoute = currentRoute()
+        val log = StringBuilder()
+        val runner = AgentRunner(
+            operator = Operator(
+                navigator = { route -> navigateTo(route) },
+                modelReply = { prompt -> generateFullText(prompt) }
+            ),
+            ledger = ledger,
+            currentScreenState = { currentScreenState() },
+            onEvent = { event ->
+                when (event) {
+                    is AgentEvent.StepStarted -> {
+                        log.append("• ${event.description}\n")
+                        updateAgentMessage(agentMsg.id, log.toString())
+                    }
+                    is AgentEvent.StepDone -> {
+                        log.append("  ✓ ${event.result}\n")
+                        updateAgentMessage(agentMsg.id, log.toString())
+                    }
+                    is AgentEvent.StepFailed -> {
+                        log.append("  ✗ ${event.error}\n")
+                        updateAgentMessage(agentMsg.id, log.toString())
+                    }
+                    is AgentEvent.Replanned -> {
+                        log.append("↻ ${event.reason}\n")
+                        updateAgentMessage(agentMsg.id, log.toString())
+                    }
+                    is AgentEvent.RunFinished -> {
+                        val result = event.result
+                        val finalText = log.toString().trimEnd() +
+                            "\n\n${result.summary} (تم في ${result.durationMs} مللي ثانية)"
+                        _ui.update { s ->
+                            s.copy(
+                                messages = s.messages.map {
+                                    if (it.id == agentMsg.id) {
+                                        it.copy(text = finalText, isStreaming = false)
+                                    } else it
+                                },
+                                isGenerating = false
+                            )
+                        }
+                    }
+                }
+            }
+        )
+        viewModelScope.launch {
+            runner.run(goal, startRoute)
+        }
+    }
+
+    private fun updateAgentMessage(id: Long, text: String) {
+        _ui.update { s ->
+            s.copy(
+                messages = s.messages.map { if (it.id == id) it.copy(text = text) else it }
+            )
+        }
+    }
+
+    /** Current visible state for the Reflector (route + content hash + count). */
+    private fun currentScreenState(): ScreenState {
+        val state = _ui.value
+        val lastText = state.messages.lastOrNull()?.text ?: ""
+        val route = currentRoute()
+        return ScreenState(
+            route = route,
+            contentHash = Reflector.screenHash(route, lastText, state.messages.size),
+            messageCount = state.messages.size
+        )
+    }
+
+    private fun currentRoute(): AppScreen {
+        val state = _ui.value
+        return when {
+            state.showSettings -> AppScreen.SETTINGS
+            state.downloadedIds.isEmpty() && !state.cloudEnabled -> AppScreen.DOWNLOAD
+            else -> AppScreen.CHAT
+        }
+    }
+
+    /** One full on-device reply, for the agent loop's Reply action. */
+    private suspend fun generateFullText(prompt: String): Result<String> {
+        val state = _ui.value
+        val model = state.selectedModel
+        val ctx = getApplication<Application>()
+        if (!repository.isLoaded(model.id)) {
+            if (!ModelManager.isDownloaded(ctx, model)) {
+                return Result.failure(
+                    IllegalStateException("النموذج «${model.displayName}» غير محمّل بعد.")
+                )
+            }
+            val loaded = repository.loadModel(model, state.backend)
+            if (loaded.isFailure) {
+                return Result.failure(
+                    loaded.exceptionOrNull() ?: IllegalStateException("تعذّر تشغيل النموذج.")
+                )
+            }
+        }
+        var fullText = ""
+        return try {
+            repository.generateFlow(model, prompt, state.thinkingEnabled).collect { update ->
+                if (update is GenerationUpdate.Token) fullText = update.fullText
+            }
+            Result.success(fullText)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private fun sendViaCloud(prompt: String) {
         val state = _ui.value
-        val history = state.messages.dropLast(1)
+        // PII gateway: minimise + redact BEFORE anything leaves the device.
+        // The cloud never sees real emails, phones, IDs, cards or keys.
+        // Raw prompts are never logged.
+        val rawHistory = state.messages.dropLast(1)
             .takeLast(10)
             .map { (if (it.role == Role.USER) "user" else "model") to it.text }
+        val history = redactor.minimiseHistory(rawHistory)
+        val promptRedaction = redactor.redact(prompt)
+        val historyRedactions = history.map { (role, text) -> role to redactor.redact(text) }
+        val mapping = promptRedaction.mapping +
+            historyRedactions.flatMap { it.second.mapping.entries }
+                .associate { it.key to it.value }
+        val safeHistory = historyRedactions.map { (role, redaction) -> role to redaction.text }
+
         val modelMsg = ChatMessage(
             id = nextId++, role = Role.MODEL, text = "",
             isStreaming = true, source = Source.CLOUD
@@ -199,9 +373,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(messages = it.messages + modelMsg) }
         val startMs = System.currentTimeMillis()
         viewModelScope.launch {
-            val result = GeminiCloudClient.generate(state.geminiKey, prompt, history)
+            val result = GeminiCloudClient.generate(state.geminiKey, promptRedaction.text, safeHistory)
             val elapsed = System.currentTimeMillis() - startMs
-            result.onSuccess { text ->
+            result.onSuccess { rawText ->
+                // Restore placeholders locally; mask anything that still
+                // looks like a real secret.
+                val text = redactor.inspectResponse(rawText, mapping)
                 val done = modelMsg.copy(
                     text = text.ifBlank { "لم يصل رد من Gemini." },
                     isStreaming = false,
@@ -246,9 +423,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
         _ui.update { it.copy(messages = it.messages + modelMsg) }
         viewModelScope.launch {
-            if (!engine.isLoaded(model.id)) {
+            if (!repository.isLoaded(model.id)) {
                 _ui.update { it.copy(engineState = EngineState.LOADING) }
-                val loaded = engine.load(model, state.backend)
+                val loaded = repository.loadModel(model, state.backend)
                 if (loaded.isFailure) {
                     val done = modelMsg.copy(
                         text = "تعذّر تشغيل النموذج: ${loaded.exceptionOrNull()?.message}",
@@ -266,51 +443,55 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _ui.update { it.copy(engineState = EngineState.READY) }
             }
-            engine.generateStreaming(
-                model = model,
-                prompt = prompt,
-                thinkingEnabled = state.thinkingEnabled,
-                onToken = { fullText ->
-                    _ui.update { s ->
-                        s.copy(
-                            messages = s.messages.map {
-                                if (it.id == modelMsg.id) it.copy(text = fullText) else it
+            try {
+                // collectLatest: a new prompt cancels the old stream.
+                repository.generateFlow(model, prompt, state.thinkingEnabled)
+                    .collectLatest { update ->
+                        when (update) {
+                            is GenerationUpdate.Token -> {
+                                _ui.update { s ->
+                                    s.copy(
+                                        messages = s.messages.map {
+                                            if (it.id == modelMsg.id) it.copy(text = update.fullText) else it
+                                        }
+                                    )
+                                }
                             }
-                        )
+                            is GenerationUpdate.Done -> {
+                                _ui.update { s ->
+                                    s.copy(
+                                        messages = s.messages.map {
+                                            if (it.id == modelMsg.id) {
+                                                it.copy(isStreaming = false, stats = update.stats)
+                                            } else it
+                                        },
+                                        isGenerating = false
+                                    )
+                                }
+                            }
+                        }
                     }
-                },
-                onDone = { stats ->
-                    _ui.update { s ->
-                        s.copy(
-                            messages = s.messages.map {
-                                if (it.id == modelMsg.id) {
-                                    it.copy(isStreaming = false, stats = stats)
-                                } else it
-                            },
-                            isGenerating = false
-                        )
-                    }
-                },
-                onError = { e ->
-                    val done = modelMsg.copy(
-                        text = "حدث خطأ أثناء التوليد: ${e.message}",
-                        isStreaming = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val done = modelMsg.copy(
+                    text = "حدث خطأ أثناء التوليد: ${e.message}",
+                    isStreaming = false
+                )
+                _ui.update { s ->
+                    s.copy(
+                        messages = s.messages.map { if (it.id == modelMsg.id) done else it },
+                        isGenerating = false,
+                        engineState = EngineState.ERROR,
+                        engineError = e.message
                     )
-                    _ui.update { s ->
-                        s.copy(
-                            messages = s.messages.map { if (it.id == modelMsg.id) done else it },
-                            isGenerating = false,
-                            engineState = EngineState.ERROR,
-                            engineError = e.message
-                        )
-                    }
                 }
-            )
+            }
         }
     }
 
     override fun onCleared() {
-        engine.unload()
+        repository.unload()
         super.onCleared()
     }
 }

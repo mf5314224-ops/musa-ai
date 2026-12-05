@@ -13,6 +13,7 @@ import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.google.ai.edge.litertlm.tool
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.withContext
@@ -21,7 +22,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-enum class BackendChoice { AUTO_GPU, CPU_ONLY }
+/** NPU is used only as an automatic fallback (GPU → NPU → CPU); it is not a user-facing choice. */
+enum class BackendChoice { AUTO_GPU, CPU_ONLY, NPU }
 
 fun stripThinkBlocks(text: String): String {
     // Safety net: thinking models normally deliver reasoning on a separate
@@ -64,7 +66,7 @@ class LlmEngine(private val context: Context) {
 
     @OptIn(ExperimentalApi::class)
     suspend fun load(model: ModelInfo, backendChoice: BackendChoice): Result<Unit> =
-        withContext(Dispatchers.IO) {
+        withContext(Dispatchers.Default) {
             try {
                 unload()
                 val modelFile = ModelManager.modelFile(context, model)
@@ -75,6 +77,9 @@ class LlmEngine(private val context: Context) {
                 }
                 val backend = when (backendChoice) {
                     BackendChoice.AUTO_GPU -> Backend.GPU()
+                    BackendChoice.NPU -> Backend.NPU(
+                        nativeLibraryDir = context.applicationInfo.nativeLibraryDir
+                    )
                     BackendChoice.CPU_ONLY -> Backend.CPU()
                 }
                 if (backendChoice == BackendChoice.AUTO_GPU) {
@@ -157,6 +162,10 @@ class LlmEngine(private val context: Context) {
             }
             val elapsed = System.currentTimeMillis() - startMs
             onDone(GenStats(elapsedMs = elapsed, chars = sb.length))
+        } catch (e: CancellationException) {
+            // Cancellation is cooperative: a new prompt cancels the old
+            // stream (collectLatest) — never swallow it as a plain error.
+            throw e
         } catch (e: Exception) {
             onError(e)
         }
