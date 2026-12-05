@@ -1029,3 +1029,207 @@ class CostMathTest {
         assertEquals(0.0, onDeviceCostPerTaskUsd(), 0.0)
     }
 }
+
+/**
+ * Patch 1 — Thinking Output Parser tests (pure JVM, no Android).
+ *
+ * Covers the audit-observed leak: with Thinking ON, LiteRT-LM emits the
+ * thinking draft as plain text terminated by a literal `</think>` with NO
+ * opening `<think>` tag. Every test asserts that no think tag and no
+ * thinking content ever reaches the visible text, and that the final
+ * answer is never hidden.
+ */
+class ThinkParserTest {
+
+    // --- stripThinkBlocks (complete text) ---
+
+    @Test
+    fun openClosedThinkBlock_isRemoved_answerKept() {
+        assertEquals(
+            "القاهرة هي عاصمة مصر.",
+            stripThinkBlocks("<think>المستخدم يسأل عن عاصمة مصر.</think>القاهرة هي عاصمة مصر.")
+        )
+    }
+
+    @Test
+    fun orphanCloseTag_hidesEverythingBeforeIt() {
+        // The audit-observed leak: plain-text draft, no opening tag.
+        assertEquals(
+            "القاهرة هي عاصمة مصر.",
+            stripThinkBlocks("المستخدم يسأل عن عاصمة مصر أفكر في الإجابة</think>القاهرة هي عاصمة مصر.")
+        )
+    }
+
+    @Test
+    fun orphanCloseTag_alone_leavesEmptyText() {
+        assertEquals("", stripThinkBlocks("مسودة تفكير بلا إجابة بعدها</think>"))
+    }
+
+    @Test
+    fun unclosedThinkBlock_hidesEverythingAfterIt() {
+        assertEquals(
+            "الجواب قبل التفكير.",
+            stripThinkBlocks("الجواب قبل التفكير.<think>تفكير لم يكتمل")
+        )
+    }
+
+    @Test
+    fun unclosedThinkBlock_atStart_leavesEmptyText() {
+        assertEquals("", stripThinkBlocks("<think>تفكير فقط بلا إجابة"))
+    }
+
+    @Test
+    fun noTags_textUnchanged() {
+        assertEquals(
+            "القاهرة هي عاصمة مصر.",
+            stripThinkBlocks("القاهرة هي عاصمة مصر.")
+        )
+    }
+
+    @Test
+    fun multipleThinkBlocks_allRemoved() {
+        assertEquals(
+            "أولاًثانياً",
+            stripThinkBlocks("أولاً<think>تفكير أول</think>ثانياً<think>تفكير ثانٍ</think>")
+        )
+    }
+
+    @Test
+    fun multipleOrphanCloses_eachHidesItsHead() {
+        assertEquals(
+            "الإجابة.",
+            stripThinkBlocks("مسودة أولى</think>مسودة ثانية</think>الإجابة.")
+        )
+    }
+
+    @Test
+    fun exactGarbledFragmentCase_draftEndingInCloseTag() {
+        // Regression test for the reported physics reply: a vocalized
+        // thinking draft ending in </think>, with the real answer after it.
+        val raw = "عَمقاً أنت سؤال بسيط لكنه يغيّر لحظة فلكيّة</think>" +
+            "علم الفيزياء هو العلم الذي يدرس المادة والطاقة."
+        assertEquals(
+            "علم الفيزياء هو العلم الذي يدرس المادة والطاقة.",
+            stripThinkBlocks(raw)
+        )
+        assertFalse(stripThinkBlocks(raw).contains("</think>"))
+        assertFalse(stripThinkBlocks(raw).contains("فلكيّة"))
+    }
+
+    @Test
+    fun literalAngleBrackets_withoutTags_areKept() {
+        assertEquals("5 < 3 خطأ و 2 > 1 صحيح", stripThinkBlocks("5 < 3 خطأ و 2 > 1 صحيح"))
+    }
+
+    // --- ThinkStreamParser (streaming) ---
+
+    /** Feeds [chunks] one by one; returns every visible value the UI would see. */
+    private fun stream(parser: ThinkStreamParser, chunks: List<String>): List<String> {
+        val seen = chunks.map { parser.feed(it) }
+        return seen + parser.finish()
+    }
+
+    @Test
+    fun streaming_orphanDraft_neverShownTemporarily() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        val seen = stream(
+            parser,
+            listOf("مسودة ", "تفكير ", "بلا وسام فتح", "</think>", "القاهرة.")
+        )
+        // No intermediate value may contain any thinking content.
+        assertTrue(seen.all { !it.contains("مسودة") && !it.contains("تفكير") })
+        assertTrue(seen.all { !it.contains("</think>") && !it.contains("<think>") })
+        assertEquals("القاهرة.", seen.last())
+        // The raw text is still available for debugging, but never displayed.
+        assertTrue(parser.rawText.contains("مسودة"))
+    }
+
+    @Test
+    fun streaming_openClosedBlock_answerStreamsAfterClose() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        val seen = stream(
+            parser,
+            listOf("<think>", "تفكير", "</think>", "الجواب ", "هنا.")
+        )
+        assertTrue(seen.all { !it.contains("تفكير") })
+        assertEquals("الجواب هنا.", seen.last())
+    }
+
+    @Test
+    fun streaming_unclosedThink_neverDisplayed() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        val seen = stream(parser, listOf("إجابة ", "<think>", "تفكير بلا نهاية"))
+        assertTrue(seen.all { !it.contains("تفكير") })
+        assertEquals("إجابة", seen.last())
+    }
+
+    @Test
+    fun streaming_noTags_answerFlushedAtFinish() {
+        // Thinking was expected but the model answered directly: nothing
+        // streams (head unclassified), the whole answer appears at finish.
+        val parser = ThinkStreamParser(expectThinking = true)
+        val seen = stream(parser, listOf("القاهرة ", "هي ", "عاصمة مصر."))
+        assertTrue(seen.dropLast(1).all { it.isEmpty() })
+        assertEquals("القاهرة هي عاصمة مصر.", seen.last())
+    }
+
+    @Test
+    fun streaming_noThinkingExpected_answerStreamsImmediately() {
+        val parser = ThinkStreamParser(expectThinking = false)
+        val seen = stream(parser, listOf("القاهرة ", "هي ", "عاصمة مصر."))
+        assertEquals("القاهرة", seen[0])
+        assertEquals("القاهرة هي", seen[1])
+        assertEquals("القاهرة هي عاصمة مصر.", seen.last())
+    }
+
+    @Test
+    fun streaming_closeTagSplitAcrossChunks_neverShown() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        val seen = stream(
+            parser,
+            listOf("مسودة تفكير", "</thi", "nk>", "الجواب النهائي.")
+        )
+        assertTrue(seen.all { !it.contains("مسودة") })
+        assertTrue(seen.all { !it.contains("</thi") && !it.contains("</think>") })
+        assertEquals("الجواب النهائي.", seen.last())
+    }
+
+    @Test
+    fun streaming_openTagSplitAcrossChunks_neverShown() {
+        val parser = ThinkStreamParser(expectThinking = false)
+        val seen = stream(parser, listOf("الجواب ", "<th", "ink>تفكير</think>كمل."))
+        assertTrue(seen.all { !it.contains("تفكير") })
+        assertTrue(seen.all { !it.contains("<th") && !it.contains("<think>") })
+        assertEquals("الجواب كمل.", seen.last())
+    }
+
+    @Test
+    fun streaming_multipleBlocks_allHidden() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        val seen = stream(
+            parser,
+            listOf("م1</think>", "أول", "<think>م2</think>", "ثانٍ", "<think>م3")
+        )
+        assertTrue(seen.all { !it.contains("م1") && !it.contains("م2") && !it.contains("م3") })
+        assertEquals("أولثانٍ", seen.last())
+    }
+
+    @Test
+    fun streaming_singleCharChunks_assemblyIsCorrect() {
+        // Worst case: the model trickles one character at a time.
+        val raw = "مسودة</think>القاهرة هي عاصمة مصر."
+        val parser = ThinkStreamParser(expectThinking = true)
+        val seen = raw.map { parser.feed(it.toString()) } + parser.finish()
+        assertTrue(seen.all { !it.contains("مسودة") && !it.contains("</think>") })
+        assertEquals("القاهرة هي عاصمة مصر.", seen.last())
+    }
+
+    @Test
+    fun streaming_rawTextKeptForDebugging() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        parser.feed("مسودة</think>جواب.")
+        parser.finish()
+        assertEquals("مسودة</think>جواب.", parser.rawText)
+        assertEquals("جواب.", parser.visibleText())
+    }
+}
