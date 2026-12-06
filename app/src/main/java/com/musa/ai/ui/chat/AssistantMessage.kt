@@ -136,7 +136,7 @@ fun AssistantMessage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = {
                         if (correctionText.isNotBlank()) {
-                            onCorrect(message.id, correctionText)
+                            onCorrect?.invoke(message.id, correctionText)
                             correctionText = ""
                             correcting = false
                         }
