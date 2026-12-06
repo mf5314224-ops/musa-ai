@@ -1,0 +1,132 @@
+package com.musa.ai.ui.navigation
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+/**
+ * Musa Conversational UI — side drawer (Phase 2).
+ *
+ * This is where the secondary destinations live now: Memory, Proof
+ * dashboard, Settings. The old top bar crowded them into every chat; here
+ * they are one tap away instead.
+ *
+ * Phone control has TWO entries (ChatGPT design review): this drawer item,
+ * and typing a natural request in the chat. The drawer item sends the
+ * prompt "ما المهام التي تستطيع تنفيذها على هاتفي؟" into the same chat
+ * system — it is not a separate screen.
+ *
+ * Items without a backend (search, spaces, recent) are shown greyed with a
+ * "قريباً" badge and do nothing on tap: the app keeps only the current
+ * conversation in memory, so there is no history to search yet. They are
+ * placeholders, not dead buttons pretending to work.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatDrawer(
+    onNewChat: () -> Unit,
+    onOpenMemory: () -> Unit,
+    onOpenDashboard: () -> Unit,
+    onPhoneControl: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    ModalDrawerSheet(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Text(
+                text = "موسى AI",
+                style = MaterialTheme.typography.titleLarge
+            )
+            Text(
+                text = "مساعدك الذكي",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        HorizontalDivider()
+        NavigationDrawerItem(
+            label = { Text("محادثة جديدة") },
+            selected = false,
+            onClick = { onClose(); onNewChat() },
+            icon = { Icon(Icons.Filled.Add, contentDescription = null) }
+        )
+        NavigationDrawerItem(
+            label = { Text("بحث في المحادثات") },
+            selected = false,
+            onClick = { /* no backend yet — see KDoc */ },
+            icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            badge = {
+                Text("قريباً", style = MaterialTheme.typography.labelSmall)
+            }
+        )
+        NavigationDrawerItem(
+            label = { Text("مساحات موسى") },
+            selected = false,
+            onClick = { /* no backend yet — see KDoc */ },
+            icon = { Icon(Icons.Filled.GridView, contentDescription = null) },
+            badge = {
+                Text("قريباً", style = MaterialTheme.typography.labelSmall)
+            }
+        )
+        NavigationDrawerItem(
+            label = { Text("الذاكرة") },
+            selected = false,
+            onClick = { onClose(); onOpenMemory() },
+            icon = { Icon(Icons.Filled.Memory, contentDescription = null) }
+        )
+        NavigationDrawerItem(
+            label = { Text("لوحة الإثبات والأداء") },
+            selected = false,
+            onClick = { onClose(); onOpenDashboard() },
+            icon = { Icon(Icons.Filled.Assessment, contentDescription = null) }
+        )
+        NavigationDrawerItem(
+            label = { Text("التحكم في الهاتف") },
+            selected = false,
+            onClick = { onClose(); onPhoneControl() },
+            icon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) }
+        )
+        NavigationDrawerItem(
+            label = { Text("الأخيرة") },
+            selected = false,
+            onClick = { /* no backend yet — see KDoc */ },
+            icon = { Icon(Icons.Filled.History, contentDescription = null) },
+            badge = {
+                Text("قريباً", style = MaterialTheme.typography.labelSmall)
+            }
+        )
+        NavigationDrawerItem(
+            label = { Text("الإعدادات") },
+            selected = false,
+            onClick = { onClose(); onOpenSettings() },
+            icon = { Icon(Icons.Filled.Settings, contentDescription = null) }
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
