@@ -1103,7 +1103,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     chatHistory.completeAssistantMessage(modelMsg.id, errorText)
                 } catch (_: Exception) {
                 }
-                finishModelMessage(modelMsg.id, errorText)
+                finishModelMessage(modelMsg.id, errorText, null, isError = true, error = e.message)
                 trace?.finishReason = "FAILED"
                 trace?.errorType = e.javaClass.simpleName
                 trace?.finishTimeMs = System.currentTimeMillis()
