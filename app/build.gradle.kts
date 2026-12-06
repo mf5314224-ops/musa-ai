@@ -88,6 +88,8 @@ dependencies {
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
+    // Verdict 3(b): Migration tests run against a real DB.
+    testImplementation("androidx.room:room-testing:2.8.5")
     // Phase 3.0 — OkHttp for the Gemini Live WebSocket (full-duplex voice).
     // 4.12.0 is the stable release; no other new dependency is allowed.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -97,6 +99,14 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("app.cash.paparazzi:paparazzi:1.3.5")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Verdict 3(c): Room schema export — the JSON files (app/schemas) let
+// Room validate MIGRATION_2_3 against the real schema. KSP takes the
+// location as an argument (the annotationProcessorOptions form is for
+// kapt, not KSP).
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 // The Robolectric test worker is a forked JVM: it needs the egress proxy
