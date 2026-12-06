@@ -1,5 +1,6 @@
 package com.musa.ai
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -59,6 +61,8 @@ fun MemoryScreen(
     var correctDraft by remember { mutableStateOf("") }
     var macroNameDraft by remember { mutableStateOf("ماكرو جديد") }
     var searchDraft by remember { mutableStateOf("") }
+    // §4a — system Back from Memory returns to chat.
+    BackHandler { onBack() }
 
     Column(
         modifier = Modifier
@@ -69,7 +73,7 @@ fun MemoryScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MusaCard)
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -80,7 +84,7 @@ fun MemoryScreen(
                 text = "الذاكرة",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = MusaPrimary
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
 
@@ -90,14 +94,14 @@ fun MemoryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 if (state.checklist.isEmpty()) {
                     Text(
                         text = "لا توجد قائمة مهام حالية.",
                         fontSize = 14.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     for (item in state.checklist) {
@@ -111,7 +115,7 @@ fun MemoryScreen(
                             Text(
                                 text = item.text,
                                 fontSize = 15.sp,
-                                color = MusaPrimary
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
@@ -126,14 +130,14 @@ fun MemoryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 if (state.tips.isEmpty()) {
                     Text(
                         text = "لا توجد نصائح بعد — صحّح رداً من المحادثة وسيتعلم موسى منها.",
                         fontSize = 14.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 for (tip in state.tips) {
@@ -142,12 +146,12 @@ fun MemoryScreen(
                             text = "الكلمات: ${tip.triggerKeywords}",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MusaPrimary
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "الخطأ: ${tip.wrongBehavior}",
                             fontSize = 14.sp,
-                            color = MusaPrimary
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "الصح: ${tip.correctBehavior}",
@@ -157,7 +161,7 @@ fun MemoryScreen(
                         Text(
                             text = "استُخدمت ${tip.useCount} مرة",
                             fontSize = 12.sp,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedButton(onClick = { onDeleteTip(tip.id) }) {
                             Text("حذف")
@@ -207,7 +211,7 @@ fun MemoryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 OutlinedTextField(
@@ -228,14 +232,14 @@ fun MemoryScreen(
                     Text(
                         text = "لا توجد مهمة مكتملة بعد.",
                         fontSize = 12.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (state.macros.isEmpty()) {
                     Text(
                         text = "لا توجد ماكرو محفوظة بعد.",
                         fontSize = 14.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 for (macro in state.macros) {
@@ -245,12 +249,12 @@ fun MemoryScreen(
                                 text = macro.name,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MusaPrimary
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "${deserializeMacroSteps(macro.stepsJson).size} خطوات",
                                 fontSize = 12.sp,
-                                color = Color.Gray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Button(onClick = { onRunMacro(macro.id) }) {
@@ -272,7 +276,7 @@ fun MemoryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 OutlinedTextField(
@@ -292,19 +296,19 @@ fun MemoryScreen(
                     Text(
                         text = "ابحث عن شيء تذكره موسى من مهامك السابقة.",
                         fontSize = 14.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 for (result in state.memorySearchResults) {
                     Text(
                         text = result.text,
                         fontSize = 14.sp,
-                        color = MusaPrimary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "التشابه: ${"%.2f".format(result.score)}",
                         fontSize = 12.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Divider()
                 }
@@ -321,7 +325,7 @@ private fun MemorySectionTitle(text: String) {
         text = text,
         fontSize = 17.sp,
         fontWeight = FontWeight.Bold,
-        color = MusaPrimary,
+        color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     )
 }

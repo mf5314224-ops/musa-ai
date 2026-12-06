@@ -1,5 +1,6 @@
 package com.musa.ai
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -55,6 +57,8 @@ fun ProofDashboardScreen(
     onRunBenchmark: () -> Unit
 ) {
     val groundingScore = remember { GroundingChecks.score() }
+    // §4a — system Back from the dashboard returns to chat.
+    BackHandler { onBack() }
 
     Column(
         modifier = Modifier
@@ -65,7 +69,7 @@ fun ProofDashboardScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MusaCard)
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -76,7 +80,7 @@ fun ProofDashboardScreen(
                 text = "لوحة إثبات التفوق",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = MusaPrimary
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
 
@@ -86,14 +90,14 @@ fun ProofDashboardScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 if (snapshot == null || snapshot.isEmpty) {
                     Text(
                         text = "لا توجد بيانات بعد — نفّذ مهمة من المحادثة أولاً، ثم ارجع هنا.",
                         fontSize = 14.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     MeasuredRow(
@@ -153,14 +157,14 @@ fun ProofDashboardScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
                     text = "7 مهام تمر عبر حلقة الوكيل نفسها (المخطط ← المنفذ ← المتأمل) " +
                         "على شاشات التطبيق نفسه: حسابات ونسب ووقت وتنقّل.",
                     fontSize = 14.sp,
-                    color = MusaPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
@@ -181,7 +185,7 @@ fun ProofDashboardScreen(
                         Text(
                             text = "يتم تنفيذ ${benchmarkResults.size + 1} من 7…",
                             fontSize = 14.sp,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -193,7 +197,7 @@ fun ProofDashboardScreen(
                             "(${"%.0f".format(score.passRate * 100)}%)",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MusaPrimary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Divider(modifier = Modifier.padding(vertical = 8.dp))
                     for (result in benchmarkResults) {
@@ -208,18 +212,18 @@ fun ProofDashboardScreen(
                                 Text(
                                     text = result.name,
                                     fontSize = 14.sp,
-                                    color = MusaPrimary
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = result.summary,
                                     fontSize = 12.sp,
-                                    color = Color.Gray
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Text(
                                 text = if (result.durationMs >= 0) "${result.durationMs} م.ث" else "—",
                                 fontSize = 12.sp,
-                                color = Color.Gray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(modifier = Modifier.height(4.dp))
@@ -240,7 +244,7 @@ fun ProofDashboardScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
@@ -248,7 +252,7 @@ fun ProofDashboardScreen(
                         "(${"%.0f".format(groundingScore.hitRate * 100)}%)",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MusaPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 for (check in GroundingChecks.CHECKS) {
@@ -264,7 +268,7 @@ fun ProofDashboardScreen(
                         Text(
                             text = "«${check.prompt}» ← ${resolved?.label ?: "لم يُعثر عليه"}",
                             fontSize = 14.sp,
-                            color = MusaPrimary
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -272,7 +276,7 @@ fun ProofDashboardScreen(
                     text = "فحص داخلي على عناصر شاشة المحادثة في هذا التطبيق فقط — " +
                         "ليس مجموعة بيانات ScreenSpot الحقيقية.",
                     fontSize = 12.sp,
-                    color = Color.Gray,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
@@ -284,7 +288,7 @@ fun ProofDashboardScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 PublishedRow(
@@ -311,7 +315,7 @@ fun ProofDashboardScreen(
                     text = "هذه أرقام منشورة من أبحاثها الأصلية، معروضة كمرجع فقط — " +
                         "ليست قياسات موسى AI على هذا الجهاز.",
                     fontSize = 12.sp,
-                    color = Color.Gray,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
@@ -323,7 +327,7 @@ fun ProofDashboardScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
@@ -336,7 +340,7 @@ fun ProofDashboardScreen(
                     text = "السحابة (Gemini): تُحاسب حسب الرموز (pay-per-token) — " +
                         "لا يوجد سعر ثابت مكتوب في التطبيق، فلا نخترع رقماً.",
                     fontSize = 15.sp,
-                    color = MusaPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -351,7 +355,7 @@ private fun DashboardSectionTitle(text: String) {
         text = text,
         fontSize = 17.sp,
         fontWeight = FontWeight.Bold,
-        color = MusaPrimary,
+        color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     )
 }
@@ -367,14 +371,14 @@ private fun MeasuredRow(label: String, value: String) {
         Text(
             text = label,
             fontSize = 14.sp,
-            color = MusaPrimary,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f)
         )
         Text(
             text = value,
             fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
-            color = MusaPrimary
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
     Row(modifier = Modifier.fillMaxWidth()) {
@@ -397,20 +401,20 @@ private fun PublishedRow(label: String, value: String, source: String) {
             Text(
                 text = label,
                 fontSize = 14.sp,
-                color = MusaPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
             Text(
                 text = value,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = MusaPrimary
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
         Text(
             text = "$source — منشور",
             fontSize = 11.sp,
-            color = Color.Gray
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
     Divider(modifier = Modifier.padding(vertical = 4.dp))

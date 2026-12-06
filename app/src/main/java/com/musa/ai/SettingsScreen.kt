@@ -1,5 +1,6 @@
 package com.musa.ai
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -35,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,10 +57,31 @@ fun SettingsScreen(
     onBackendChange: (BackendChoice) -> Unit,
     onThinkingChange: (Boolean) -> Unit,
     onCloudChange: (Boolean, String) -> Unit,
-    onHfTokenChange: (String) -> Unit
+    onHfTokenChange: (String) -> Unit,
+    // Fix 4 — dark-mode preference (default {} keeps test call sites compiling).
+    onDarkModeChange: (DarkModePreference) -> Unit = {}
 ) {
     var geminiKeyDraft by remember(state.geminiKey) { mutableStateOf(state.geminiKey) }
     var hfTokenDraft by remember(state.hfToken) { mutableStateOf(state.hfToken) }
+    // §4a — system Back from Settings returns to chat (belt-and-braces
+    // alongside the MusaApp-level handler in MainActivity).
+    BackHandler { onBack() }
+    // §4c — footer version from the real package version, not hardcoded.
+    val context = LocalContext.current
+    val versionName = remember {
+        runCatching {
+            val info = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            info.versionName
+        }.getOrNull() ?: "؟"
+    }
 
     Column(
         modifier = Modifier
@@ -67,7 +91,7 @@ fun SettingsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MusaCard)
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -78,7 +102,7 @@ fun SettingsScreen(
                 text = "الإعدادات",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = MusaPrimary
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
 
@@ -92,7 +116,7 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),
-                    colors = CardDefaults.cardColors(containerColor = MusaCard)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(
@@ -114,18 +138,18 @@ fun SettingsScreen(
                                 Text(
                                     text = model.displayName,
                                     fontWeight = FontWeight.Bold,
-                                    color = MusaPrimary
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = "${model.sizeLabel} • ${model.speedNote}",
                                     fontSize = 13.sp,
-                                    color = Color.Gray
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
                                     text = if (downloaded) "محمّل على الجهاز ✓"
                                     else "غير محمّل",
                                     fontSize = 13.sp,
-                                    color = if (downloaded) MusaOnDeviceGreen else Color.Gray
+                                    color = if (downloaded) MusaOnDeviceGreen else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -160,7 +184,7 @@ fun SettingsScreen(
                             Text(
                                 text = "${ds.downloadedBytes / 1024 / 1024} / ${ds.totalBytes / 1024 / 1024} ميجا",
                                 fontSize = 12.sp,
-                                color = Color.Gray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -182,11 +206,11 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("مسرّع الرسوميات (GPU)", fontWeight = FontWeight.Bold, color = MusaPrimary)
+                    Text("مسرّع الرسوميات (GPU)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         "تلقائي: GPU مع الرجوع لـ CPU عند الحاجة",
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(
@@ -202,17 +226,51 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("التفكير قبل الإجابة", fontWeight = FontWeight.Bold, color = MusaPrimary)
+                    Text("التفكير قبل الإجابة", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         "يعمل فقط مع Qwen3 1.7B — إجابات أدق وأبطأ قليلاً",
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(
                     checked = state.thinkingEnabled,
-                    onCheckedChange = onThinkingChange
+                    onCheckedChange = onThinkingChange,
+                    // Fix 3 — the switch is disabled on models that are
+                    // not thinking-capable (Qwen3 0.6B): Thinking is
+                    // auto-off there at the engine level too.
+                    enabled = state.selectedModel.thinkingCapable
                 )
+            }
+
+            Divider(modifier = Modifier.padding(vertical = 16.dp))
+            SectionTitle("المظهر (فاتح / داكن)")
+            for ((mode, label, note) in listOf(
+                Triple(DarkModePreference.SYSTEM, "يتبع النظام", "فاتح أو داكن حسب إعدادات الهاتف"),
+                Triple(DarkModePreference.LIGHT, "فاتح", "دائماً فاتح"),
+                Triple(DarkModePreference.DARK, "داكن", "دائماً داكن")
+            )) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = state.darkMode == mode,
+                            onClick = { onDarkModeChange(mode) },
+                            role = Role.RadioButton
+                        )
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = state.darkMode == mode,
+                        onClick = { onDarkModeChange(mode) }
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(label, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text(note, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
 
             Divider(modifier = Modifier.padding(vertical = 16.dp))
@@ -220,7 +278,7 @@ fun SettingsScreen(
             Text(
                 text = "للأسئلة الصعبة: يرسلها إلى Gemini المجاني بدل النموذج الصغير. المفتاح يُحفظ على هاتفك فقط.",
                 fontSize = 14.sp,
-                color = MusaPrimary
+                color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
@@ -240,7 +298,7 @@ fun SettingsScreen(
                     "تفعيل وضع السحابة",
                     modifier = Modifier.weight(1f),
                     fontWeight = FontWeight.Bold,
-                    color = MusaPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Switch(
                     checked = state.cloudEnabled,
@@ -265,9 +323,9 @@ fun SettingsScreen(
 
             Divider(modifier = Modifier.padding(vertical = 16.dp))
             Text(
-                text = "موسى AI — الإصدار 1.0.0\nالنموذج يعمل على الجهاز نفسه. لا تُرسل محادثاتك إلى أي خادم إلا إذا فعّلت وضع السحابة بنفسك.",
+                text = "موسى AI — الإصدار $versionName\nالنموذج يعمل على الجهاز نفسه. لا تُرسل محادثاتك إلى أي خادم إلا إذا فعّلت وضع السحابة بنفسك.",
                 fontSize = 13.sp,
-                color = Color.Gray
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(24.dp))
         }
@@ -280,7 +338,7 @@ fun SectionTitle(text: String) {
         text = text,
         fontSize = 17.sp,
         fontWeight = FontWeight.Bold,
-        color = MusaPrimary,
+        color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(bottom = 8.dp)
     )
 }
