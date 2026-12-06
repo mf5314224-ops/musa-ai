@@ -1,0 +1,153 @@
+package com.musa.ai.ui.chat
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.musa.ai.ChatUiState
+import com.musa.ai.ModelInfo
+import com.musa.ai.Role
+import com.musa.ai.ui.navigation.ChatDrawer
+import kotlinx.coroutines.launch
+
+/**
+ * Musa Conversational UI — the new chat screen (prototype, 2026-12-06).
+ *
+ * Phase 1 skeleton: MusaTheme + this screen + ChatTopBar + MessageList +
+ * MessageComposer + RTL/WindowInsets. Phase 2 adds the conversation
+ * experience (bubbles, suggestions, model picker, task status, drawer).
+ *
+ * SAME-VIEWMODEL RULE (ChatGPT design review, 2026-12-06): this screen
+ * takes the Activity's ChatViewModel state + callbacks as parameters. It
+ * creates NO ViewModel of its own, NO engine, NO voice session and NO
+ * agent — the voice screen and the agent loop keep their existing owners.
+ * All state (messages, input draft, generating, checklist) lives in the
+ * ViewModel's StateFlow, so it survives recomposition, screen switches and
+ * rotation; the input draft is never held in local remember state.
+ *
+ * WindowInsets (verified against Material3 1.3 / BOM 2024.09.00):
+ * Scaffold's default contentWindowInsets are horizontal-only system bars —
+ * the bottomBar slot gets NO automatic vertical inset. So `imePadding()` is
+ * applied ONCE, on the composer in the bottomBar: keyboard open → the
+ * composer rises above the keyboard; keyboard closed → it rests at the
+ * bottom edge (chat-app standard). No navigationBarsPadding is added, so
+ * there is no double padding.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MusaChatScreen(
+    state: ChatUiState,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onNewChat: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenMemory: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    onOpenDashboard: () -> Unit = {},
+    onCorrect: (Long, String) -> Unit = { _, _ -> },
+    onSelectModel: (ModelInfo) -> Unit = {},
+    onThinkingChange: (Boolean) -> Unit = {},
+    onSuggestion: (String) -> Unit = {}
+) {
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var showModelSheet by remember { mutableStateOf(false) }
+
+    val lastUserText = state.messages.lastOrNull { it.role == Role.USER }?.text
+    val modelLabel = if (state.cloudEnabled && state.geminiKey.isNotBlank()) {
+        "سحابي — Gemini"
+    } else {
+        "محلي · ${state.selectedModel.displayName.substringBefore(" —")}"
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ChatDrawer(
+                onNewChat = onNewChat,
+                onOpenMemory = onOpenMemory,
+                onOpenDashboard = onOpenDashboard,
+                onPhoneControl = {
+                    onSuggestion("ما المهام التي تستطيع تنفيذها على هاتفي؟")
+                },
+                onOpenSettings = onOpenSettings,
+                onClose = { scope.launch { drawerState.close() } }
+            )
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                ChatTopBar(
+                    modelLabel = modelLabel,
+                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                    onOpenModelPicker = { showModelSheet = true },
+                    onNewChat = onNewChat
+                )
+            },
+            bottomBar = {
+                MessageComposer(
+                    input = state.input,
+                    isGenerating = state.isGenerating,
+                    thinkingEnabled = state.thinkingEnabled,
+                    onInputChange = onInputChange,
+                    onSend = onSend,
+                    onOpenVoice = onOpenVoice,
+                    onOpenModelPicker = { showModelSheet = true },
+                    onThinkingChange = onThinkingChange,
+                    modifier = Modifier.imePadding()
+                )
+            }
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                if (state.messages.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        EmptyChatState(onSuggestion = onSuggestion)
+                    }
+                } else {
+                    MessageList(
+                        messages = state.messages,
+                        onCorrect = onCorrect,
+                        onRetry = lastUserText?.let { text ->
+                            { onSuggestion(text) }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (state.isGenerating) {
+                    TaskProgressCard(state = state)
+                }
+            }
+        }
+    }
+
+    if (showModelSheet) {
+        ModelPickerSheet(
+            state = state,
+            onDismiss = { showModelSheet = false },
+            onSelectModel = { onSelectModel(it); showModelSheet = false },
+            onOpenSettings = onOpenSettings
+        )
+    }
+}
