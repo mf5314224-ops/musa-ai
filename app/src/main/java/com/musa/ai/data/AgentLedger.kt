@@ -114,10 +114,15 @@ interface AgentLedgerDao {
         ChecklistItemEntity::class,
         TipEntity::class,
         MemoryEntity::class,
-        MacroEntity::class
+        MacroEntity::class,
+        // Fix 1 — conversation persistence (v3). The chat_messages table
+        // is added by MIGRATION_2_3; existing rows are preserved.
+        ChatMessageEntity::class
     ],
-    version = 2,
-    exportSchema = false
+    version = 3,
+    // Verdict 3(c): schema export is ON — the JSON files (app/schemas)
+    // let Room validate MIGRATION_2_3 against the real schema.
+    exportSchema = true
 )
 abstract class MusaDatabase : RoomDatabase() {
     abstract fun agentLedgerDao(): AgentLedgerDao
@@ -125,6 +130,7 @@ abstract class MusaDatabase : RoomDatabase() {
     abstract fun tipDao(): TipDao
     abstract fun memoryDao(): MemoryDao
     abstract fun macroDao(): MacroDao
+    abstract fun chatMessageDao(): ChatMessageDao
 }
 
 /** Result of recording an intent: the key, and whether it was already done. */
@@ -142,8 +148,16 @@ class AgentLedger(context: Context) {
         "musa_agent.db"
     )
         // v2.0: the ledger is operational state, not user content — a
-        // destructive migration on schema change is acceptable for now.
-        .fallbackToDestructiveMigration()
+        // destructive migration on schema change used to be acceptable.
+        // v3.0 (Fix 1 / Correction 2): the 2 → 3 upgrade has a PROPER
+        // migration (MIGRATION_2_3, adds only the chat_messages table),
+        // so existing memory/proof data survives the update — and the
+        // destructive fallback is REMOVED entirely: a version jump with
+        // no migration path now fails loudly instead of silently wiping
+        // agent_runs / agent_steps / checklist / tips / memory / macros.
+        // WARNING: this covers v2 → v3 only; a v1 DB (if one exists on
+        // any device) has no 1 → 2 → 3 path and will fail the upgrade.
+        .addMigrations(MIGRATION_2_3)
         .build()
 
     private val dao: AgentLedgerDao = db.agentLedgerDao()
@@ -156,6 +170,9 @@ class AgentLedger(context: Context) {
     fun memoryDao(): MemoryDao = db.memoryDao()
 
     fun macroDao(): MacroDao = db.macroDao()
+
+    /** Fix 1 — the conversation-history DAO (chat_messages table). */
+    fun chatMessageDao(): ChatMessageDao = db.chatMessageDao()
 
     /** Id of the most recently completed run, for "save last run as macro". */
     suspend fun lastDoneRunId(): String? = dao.getLastDoneRun()?.runId
