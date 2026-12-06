@@ -55,7 +55,14 @@ enum class ConversationMode { CHAT, AGENT }
 data class GenStats(
     val elapsedMs: Long,
     /** Raw generated length in chars (thinking included) — a count, never text. */
-    val chars: Int
+    val chars: Int,
+    /**
+     * Fix C (re-audit) — how many times the library executed a MusaTools
+     * function during this generation (0 when no tools were registered,
+     * i.e. CHAT mode). A large count with an empty answer is the
+     * signature of the automatic tool-call loop.
+     */
+    val toolCalls: Int = 0
 )
 
 /**
@@ -257,6 +264,10 @@ class LlmEngine(private val context: Context) {
         val sb = StringBuilder()
         // P0 diagnostics — how many chunks arrived (logcat, MusaChat tag).
         var chunkCount = 0
+        // Fix C (re-audit) — zero the tool-call counter for this
+        // generation. Tool executions happen on the library's threads
+        // inside MusaTools; the count is read after the collect below.
+        MusaTools.resetToolCallCount()
         // Patch 1: the parser buffers the head of the stream while it is
         // unclassified (a thinking draft with Thinking ON carries no opening
         // <think> tag — the old stripThinkBlocks stripped nothing). One
@@ -323,11 +334,15 @@ class LlmEngine(private val context: Context) {
             // arrived, the whole buffered head is the answer — show it now.
             onToken(thinkParser.finish())
             // P0 diagnostics — stream summary in logcat.
-            Log.d("MusaChat", "P0 done: chunks=$chunkCount rawChars=${sb.length}")
+            // Fix C — toolCalls is the automatic-tool-call-loop signal:
+            // a large count with rawChars 0 means the model kept calling
+            // tools instead of answering.
+            val toolCalls = MusaTools.toolCallCount
+            Log.d("MusaChat", "P0 done: chunks=$chunkCount rawChars=${sb.length} toolCalls=$toolCalls")
             val elapsed = System.currentTimeMillis() - startMs
             // GenStats carries counts only — no raw text (thinking
             // included) is kept anywhere after the trace change (Fix 9).
-            onDone(GenStats(elapsedMs = elapsed, chars = sb.length))
+            onDone(GenStats(elapsedMs = elapsed, chars = sb.length, toolCalls = toolCalls))
         } catch (e: CancellationException) {
             // Cancellation is cooperative: a new prompt cancels the old
             // stream (collectLatest) — never swallow it as a plain error.
@@ -337,6 +352,9 @@ class LlmEngine(private val context: Context) {
             // UnsatisfiedLinkError), not an Exception: catching Exception
             // alone let it escape and kill the calling coroutine instead
             // of surfacing as a Failed generation.
+            // Fix C — keep the tool-call count visible even on failure
+            // (the ViewModel's generateFullText catch reads it directly).
+            Log.d("MusaChat", "P0 error: toolCalls=${MusaTools.toolCallCount} error=${e.message}")
             onError(e)
         }
     }
