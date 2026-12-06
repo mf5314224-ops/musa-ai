@@ -9,9 +9,10 @@ import androidx.room.Query
 /**
  * Phase 2.1 — Room entities + DAOs for the three-tier memory and macros.
  *
- * Registered in MusaDatabase (version 2); the database already uses
- * .fallbackToDestructiveMigration(), so the upgrade drops and recreates
- * the tables.
+ * Registered in MusaDatabase (version 2, now 3); since v3 the database
+ * uses a proper Migration (MIGRATION_2_3) and NO destructive-migration
+ * fallback — an upgrade with no migration path fails loudly instead of
+ * dropping and recreating the tables.
  *
  * Room 2.8.5 rule (learned in Phase 2.0): @Query UPDATE/DELETE methods
  * must return Int, never Unit.
