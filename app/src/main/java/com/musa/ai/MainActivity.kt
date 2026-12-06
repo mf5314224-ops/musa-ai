@@ -2,7 +2,9 @@ package com.musa.ai
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,11 +42,27 @@ class MainActivity : ComponentActivity() {
 fun MusaApp() {
     val vm: ChatViewModel = viewModel()
     val ui by vm.ui.collectAsState()
+    // Fix 5 — system Back from a sub-screen (Settings / Memory / Voice /
+    // Dashboard) returns to chat instead of leaving the app. Back from
+    // the chat itself keeps the default behavior (exits the app).
+    val showingSubScreen = ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard
+    BackHandler(enabled = showingSubScreen) {
+        vm.toggleSettings(false)
+        vm.toggleMemory(false)
+        vm.toggleVoice(false)
+        vm.toggleDashboard(false)
+    }
+    // Fix 4 — dark mode: SYSTEM follows the system, LIGHT / DARK force it.
+    val darkTheme = when (ui.darkMode) {
+        DarkModePreference.DARK -> true
+        DarkModePreference.LIGHT -> false
+        DarkModePreference.SYSTEM -> isSystemInDarkTheme()
+    }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         // Musa Conversational UI prototype (2026-12-06): MusaTheme replaces
         // the inline lightColorScheme. The old ChatScreen.kt stays intact —
         // revert by switching the else branch below back to ChatScreen(...).
-        MusaTheme {
+        MusaTheme(darkTheme = darkTheme) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
@@ -89,7 +107,8 @@ fun MusaApp() {
                         onBackendChange = { vm.setBackend(it) },
                         onThinkingChange = { vm.setThinking(it) },
                         onCloudChange = { enabled, key -> vm.setCloud(enabled, key) },
-                        onHfTokenChange = { vm.setHfToken(it) }
+                        onHfTokenChange = { vm.setHfToken(it) },
+                        onDarkModeChange = { vm.setDarkMode(it) }
                     )
                     ui.downloadedIds.isEmpty() && !ui.cloudEnabled -> DownloadScreen(
                         models = ModelCatalog.ALL,
