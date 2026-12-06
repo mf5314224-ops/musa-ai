@@ -33,6 +33,20 @@ private const val OPEN_TAG = "<think>"
 private const val CLOSE_TAG = "</think>"
 
 /**
+ * Approximate char budget for the thinking draft (~512 tokens at ~4
+ * chars/token for Arabic/English mix). When the stream stays inside
+ * unclassified thinking past this budget without closing the tag, the
+ * thinking loop is stuck (the 504.8 s physics case: the whole output
+ * budget was consumed inside <think>). The caller aborts and retries
+ * once with Thinking OFF instead of waiting it out.
+ */
+private const val THINKING_CHAR_CAP = 2048
+
+/** Thrown when the thinking draft exceeds its budget without closing — retry with Thinking OFF. */
+class ThinkingOverflowException :
+    Exception("Thinking exceeded its token budget without producing visible output.")
+
+/**
  * Removes every thinking block from a complete [text]:
  *  - `<think>...</think>` pairs are removed; text before/after is kept.
  *  - An orphan `</think>` (no opening tag before it) removes everything
@@ -131,6 +145,35 @@ class ThinkStreamParser(private val expectThinking: Boolean) {
     /** Raw model output, for debugging/logging only. NEVER display this. */
     val rawText: String
         get() = raw.toString()
+
+    /**
+     * The thinking draft only (text before the first `</think>`), or the
+     * whole buffered head while thinking is still open, or "" when this
+     * generation never asked for thinking. Stored (truncated) in the
+     * chat_messages row so a thinking-leak can be diagnosed from the DB.
+     * NEVER display this.
+     */
+    val thinkingText: String
+        get() {
+            val text = raw.toString()
+            val closeIdx = text.indexOf(CLOSE_TAG)
+            return when {
+                closeIdx >= 0 -> text.substring(0, closeIdx)
+                expectThinking -> text
+                else -> ""
+            }
+        }
+
+    /**
+     * True when the stream has stayed inside unclassified thinking past
+     * the char budget without producing any visible content: the thinking
+     * loop is stuck and the caller should abort + retry with Thinking OFF
+     * (Refinement C). Once the think tag closes, the answer streams
+     * normally and the cap no longer applies.
+     */
+    val thinkingOverflow: Boolean
+        get() = expectThinking && !finished && raw.length > THINKING_CHAR_CAP &&
+            !raw.contains(CLOSE_TAG) && visibleText().isEmpty()
 
     /** Feed one streamed chunk; returns the full safe visible text. */
     fun feed(chunk: String): String {

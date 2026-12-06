@@ -2,6 +2,7 @@ package com.musa.ai
 
 import android.app.Application
 import com.musa.ai.data.AgentLedger
+import com.musa.ai.data.ChatHistoryStore
 import com.musa.ai.memory.MemoryStore
 import com.musa.ai.metrics.MetricsStore
 import com.musa.ai.privacy.PiiRedactor
@@ -29,4 +30,7 @@ class MusaApplication : Application() {
 
     /** Phase 3.0 — in-app performance metrics (same Room ledger). */
     val metricsStore: MetricsStore by lazy { MetricsStore(agentLedger) }
+
+    /** Fix 1 — durable conversation history (chat_messages table, same Room DB). */
+    val chatHistoryStore: ChatHistoryStore by lazy { ChatHistoryStore(agentLedger) }
 }
