@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -16,6 +15,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.musa.ai.ui.chat.MusaChatScreen
+import com.musa.ai.ui.theme.MusaTheme
 import com.musa.ai.voice.VoiceScreen
 
 val MusaBackground = Color(0xFFF4F6F9)
@@ -40,14 +41,10 @@ fun MusaApp() {
     val vm: ChatViewModel = viewModel()
     val ui by vm.ui.collectAsState()
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        MaterialTheme(
-            colorScheme = lightColorScheme(
-                background = MusaBackground,
-                surface = MusaCard,
-                primary = MusaPrimary,
-                secondary = MusaAccent
-            )
-        ) {
+        // Musa Conversational UI prototype (2026-12-06): MusaTheme replaces
+        // the inline lightColorScheme. The old ChatScreen.kt stays intact —
+        // revert by switching the else branch below back to ChatScreen(...).
+        MusaTheme {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
@@ -101,7 +98,11 @@ fun MusaApp() {
                         onDownload = { vm.downloadModel(it) },
                         onOpenSettings = { vm.toggleSettings(true) }
                     )
-                    else -> ChatScreen(
+                    // Musa Conversational UI prototype (2026-12-06) — the new
+                    // screen consumes the SAME ChatViewModel/state/functions
+                    // as the old ChatScreen. Revert: switch this branch back
+                    // to ChatScreen(...) (file kept intact).
+                    else -> MusaChatScreen(
                         state = ui,
                         onInputChange = { vm.setInput(it) },
                         onSend = { vm.send() },
@@ -110,7 +111,10 @@ fun MusaApp() {
                         onOpenMemory = { vm.toggleMemory(true) },
                         onOpenVoice = { vm.toggleVoice(true) },
                         onOpenDashboard = { vm.toggleDashboard(true) },
-                        onCorrect = { id, text -> vm.recordCorrection(id, text) }
+                        onCorrect = { id, text -> vm.recordCorrection(id, text) },
+                        onSelectModel = { vm.selectModel(it) },
+                        onThinkingChange = { vm.setThinking(it) },
+                        onSuggestion = { prompt -> vm.setInput(prompt); vm.send() }
                     )
                 }
             }
