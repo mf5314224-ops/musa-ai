@@ -920,11 +920,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // CHAT (chat prompt, no tools).
             repository.generateFlow(model, prompt, useThinking, ConversationMode.AGENT).collect { update ->
                 if (update is GenerationUpdate.Token) fullText = update.fullText
+                // P0 fix (build61) — Done carries the final text; ignoring
+                // it meant a flow that completed with zero Token updates
+                // returned a successful EMPTY reply, which the agent path
+                // then persisted as a bare-empty completed row.
+                if (update is GenerationUpdate.Done) fullText = update.finalText
             }
-            Result.success(fullText)
+            // P0 fix — a generation with no visible output is a FAILURE,
+            // never a successful empty string.
+            if (fullText.isBlank()) {
+                Result.failure(IllegalStateException("Empty generation (no visible output)"))
+            } else {
+                Result.success(fullText)
+            }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // P0 fix — surface native Errors as failures, never as empty success.
             Result.failure(e)
         }
     }
@@ -1077,7 +1089,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Phase 3.0 — first-token latency: send() → first Token update.
         val sendStartMs = System.currentTimeMillis()
         viewModelScope.launch {
-            runOnDeviceAttempts(prompt, tips, modelMsg, sendStartMs, trace)
+            try {
+                runOnDeviceAttempts(prompt, tips, modelMsg, sendStartMs, trace)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // P0 safety net — no generation turn may ever die silently
+                // (or crash) leaving a streaming row behind: surface the
+                // real error as a completed failure row.
+                val errorText = "تعذّر توليد الرد: ${e.message ?: e.javaClass.simpleName}"
+                Log.e("MusaChat", "runOnDeviceAttempts escaped: ${e.message}", e)
+                try {
+                    chatHistory.completeAssistantMessage(modelMsg.id, errorText)
+                } catch (_: Exception) {
+                }
+                finishModelMessage(modelMsg.id, errorText)
+                trace?.finishReason = "FAILED"
+                trace?.errorType = e.javaClass.simpleName
+                trace?.finishTimeMs = System.currentTimeMillis()
+                trace?.let { GenerationTraceLog.add(it.toTrace()) }
+                _ui.update { it.copy(isGenerating = false) }
+            }
         }
     }
 
@@ -1345,7 +1377,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (e: ThinkingOverflowException) {
             StreamOutcome.Empty("THINKING_OVERFLOW")
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // P0 fix — a native failure is an Error, not an Exception:
+            // catching Exception alone let it escape streamOnDeviceOnce
+            // (the load call sits before the try) and kill the coroutine.
             StreamOutcome.Failed("حدث خطأ أثناء التوليد: ${e.message}", e.message)
         }
     }

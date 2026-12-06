@@ -1,6 +1,7 @@
 package com.musa.ai
 
 import android.content.Context
+import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.Conversation
@@ -109,7 +110,17 @@ class LlmEngine(private val context: Context) {
                 engine = eng
                 loadedModelId = model.id
                 Result.success(Unit)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                unload()
+                throw e
+            } catch (e: Throwable) {
+                // P0 fix — the first native touch here
+                // (setNativeMinLogSeverity triggers LiteRtLmJni init ->
+                // NativeLibraryLoader.load()) fails with
+                // UnsatisfiedLinkError, an Error, not an Exception:
+                // catching Exception alone let it escape and kill the
+                // calling coroutine instead of returning a failed load
+                // the retry loop could handle.
                 unload()
                 Result.failure(e)
             }
@@ -179,6 +190,19 @@ class LlmEngine(private val context: Context) {
                 temperature = if (thinking) generationConfig.temperatureThinkingOn else generationConfig.temperatureThinkingOff
             ),
             tools = if (mode == ConversationMode.AGENT) listOf(tool(MusaTools())) else emptyList(),
+            // P0 fix (build61) — DISABLE LiteRT-LM channels. With channels
+            // left at the default (null), the model metadata's channel
+            // config applies and output can arrive split into
+            // Message.channels (e.g. a thinking channel) instead of
+            // `contents`. Message.toString() returns contents ONLY, so a
+            // channels-only stream produced zero visible tokens and every
+            // generation came back EMPTY. Per LiteRT-LM 0.19.1 Config.kt:
+            // "If empty, channels will be disabled" — all output then
+            // arrives as `content`, including <think>...</think> text,
+            // which ThinkStreamParser (Patch 1) already strips. Verified
+            // in 0.19.1 Engine.kt: channelsJson is built from this list
+            // and passed to nativeCreateConversation.
+            channels = emptyList(),
             thinkingConfig = ThinkingConfig(
                 enableThinking = thinking,
                 // Thinking budget 512 ALREADY EXISTS (Correction E —
@@ -231,6 +255,8 @@ class LlmEngine(private val context: Context) {
     ) {
         val startMs = System.currentTimeMillis()
         val sb = StringBuilder()
+        // P0 diagnostics — how many chunks arrived (logcat, MusaChat tag).
+        var chunkCount = 0
         // Patch 1: the parser buffers the head of the stream while it is
         // unclassified (a thinking draft with Thinking ON carries no opening
         // <think> tag — the old stripThinkBlocks stripped nothing). One
@@ -256,7 +282,30 @@ class LlmEngine(private val context: Context) {
                 messageFlow
                     .catch { e -> onError(e) }
                     .collect { message ->
-                        val chunk = message.toString()
+                        // P0 fix (build61) — extract ALL visible text. The
+                        // old code used message.toString() only, which is
+                        // `contents` — text routed to a LiteRT-LM channel
+                        // never appears in it. Channels are disabled in
+                        // ensureConversation, so in practice everything
+                        // arrives as content; non-thinking channel text is
+                        // still folded in here as a safety net so a chunk
+                        // is never silently dropped. Thinking/reasoning
+                        // channels are excluded — thinking must never leak
+                        // to the UI (ThinkStreamParser strips it from
+                        // content instead).
+                        val chunk = visibleChunkText(message)
+                        // P0 diagnostics — chunk shapes in logcat so the
+                        // next reproduction shows exactly what arrived.
+                        if (chunkCount < 3) {
+                            Log.d(
+                                "MusaChat",
+                                "P0 chunk#$chunkCount: contentLen=" +
+                                    "${message.toString().length} " +
+                                    "channels=${message.channels.keys} " +
+                                    "chunkLen=${chunk.length}"
+                            )
+                        }
+                        chunkCount++
                         if (chunk.isNotEmpty()) {
                             sb.append(chunk)
                             onToken(thinkParser.feed(chunk))
@@ -273,6 +322,8 @@ class LlmEngine(private val context: Context) {
             // Flush: if thinking was expected but no think block ever
             // arrived, the whole buffered head is the answer — show it now.
             onToken(thinkParser.finish())
+            // P0 diagnostics — stream summary in logcat.
+            Log.d("MusaChat", "P0 done: chunks=$chunkCount rawChars=${sb.length}")
             val elapsed = System.currentTimeMillis() - startMs
             // GenStats carries counts only — no raw text (thinking
             // included) is kept anywhere after the trace change (Fix 9).
@@ -281,9 +332,36 @@ class LlmEngine(private val context: Context) {
             // Cancellation is cooperative: a new prompt cancels the old
             // stream (collectLatest) — never swallow it as a plain error.
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // P0 fix — a native failure is an Error (e.g.
+            // UnsatisfiedLinkError), not an Exception: catching Exception
+            // alone let it escape and kill the calling coroutine instead
+            // of surfacing as a Failed generation.
             onError(e)
         }
+    }
+
+    /**
+     * P0 fix (build61) — visible text of one streamed [Message].
+     *
+     * `Message.toString()` returns `contents` only; text the native side
+     * routed to a channel (e.g. thinking) lives in [Message.channels]
+     * and would be lost. Non-thinking channel text is folded in so no
+     * chunk is ever silently dropped; thinking/reasoning channels are
+     * excluded by key — thinking is stripped by ThinkStreamParser from
+     * content, never shown. Channel values are per-chunk deltas, like
+     * content, so appending them is consistent with the content path.
+     */
+    private fun visibleChunkText(message: Message): String {
+        val contentText = message.toString()
+        if (message.channels.isEmpty()) return contentText
+        val extra = message.channels.entries
+            .filterNot { (key, _) ->
+                key.contains("think", ignoreCase = true) ||
+                    key.contains("reason", ignoreCase = true)
+            }
+            .joinToString("") { it.value }
+        return contentText + extra
     }
 }
 

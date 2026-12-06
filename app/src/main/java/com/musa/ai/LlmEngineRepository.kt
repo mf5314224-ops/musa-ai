@@ -1,6 +1,7 @@
 package com.musa.ai
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -79,7 +80,16 @@ class LlmEngineRepository(
             }
             var lastError: Throwable? = null
             for (attempt in attempts) {
-                val result = engine.load(model, attempt)
+                // P0 fix — a native Error from one backend (e.g.
+                // UnsatisfiedLinkError) must not abort the whole retry
+                // loop: record it and try the next backend.
+                val result = try {
+                    engine.load(model, attempt)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
+                }
                 if (result.isSuccess) {
                     loadedModelId = model.id
                     activeBackend = attempt
