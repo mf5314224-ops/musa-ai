@@ -2,6 +2,7 @@ package com.musa.ai.voice
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -28,6 +29,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,9 +51,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.musa.ai.MusaAccent
 import com.musa.ai.MusaApplication
-import com.musa.ai.MusaCard
+import com.musa.ai.MaterialTheme.colorScheme.surface
 import com.musa.ai.MusaOnDeviceGreen
-import com.musa.ai.MusaPrimary
+import com.musa.ai.MaterialTheme.colorScheme.onSurface
 
 /**
  * Phase 3.0 — full-duplex voice screen (Arabic, RTL, same Material3
@@ -74,6 +76,8 @@ fun VoiceScreen(
     onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    // §4a — system Back from Voice returns to chat.
+    BackHandler { onBack() }
     val metricsStore = (context.applicationContext as? MusaApplication)?.metricsStore
     val session = remember(apiKey) {
         VoiceSession(context.applicationContext, apiKey, metricsStore)
@@ -126,7 +130,7 @@ fun VoiceScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MusaCard)
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -137,7 +141,7 @@ fun VoiceScreen(
                 text = "المحادثة الصوتية",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = MusaPrimary
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
 
@@ -147,20 +151,20 @@ fun VoiceScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MusaCard)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         text = "المحادثة الصوتية تحتاج مفتاح Gemini.",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MusaPrimary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "أضف مفتاح Gemini من الإعدادات (خيار السحابة)، ثم ارجع هنا.",
                         fontSize = 14.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
@@ -197,13 +201,13 @@ fun VoiceScreen(
             text = voiceStateText(voiceState.state),
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
-            color = MusaPrimary,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
         Text(
             text = if (session.isActive) "اضغط الميكروفون مرة أخرى للإيقاف" else "اضغط الميكروفون وابدأ الكلام",
             fontSize = 13.sp,
-            color = Color.Gray,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
 
@@ -212,25 +216,25 @@ fun VoiceScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            colors = CardDefaults.cardColors(containerColor = MusaCard)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
                     text = "زمن أول صوت: " +
                         (voiceState.firstAudioLatencyMs?.let { "$it مللي ثانية" } ?: "—"),
                     fontSize = 15.sp,
-                    color = MusaPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "المتوسط المتحرك: " +
                         (voiceState.avgFirstAudioLatencyMs?.let { "$it مللي ثانية" } ?: "—"),
                     fontSize = 15.sp,
-                    color = MusaPrimary
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "من أول مقطع صوتي يُرسل حتى أول مقطع صوتي يصل من Gemini Live.",
                     fontSize = 12.sp,
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -258,7 +262,7 @@ fun VoiceScreen(
                     Text(
                         text = "النص المكتوب لكلامك وردود موسى سيظهر هنا.",
                         fontSize = 14.sp,
-                        color = Color.Gray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                 }
@@ -274,7 +278,7 @@ fun VoiceScreen(
                     Text(
                         text = line.text,
                         fontSize = 15.sp,
-                        color = MusaPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                 }
