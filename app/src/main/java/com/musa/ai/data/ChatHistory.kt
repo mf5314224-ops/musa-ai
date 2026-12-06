@@ -1,5 +1,6 @@
 package com.musa.ai.data
 
+import android.util.Log
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Index
@@ -91,9 +92,15 @@ interface ChatMessageDao {
     @Query("SELECT MAX(id) FROM chat_messages")
     suspend fun getMaxId(): Long?
 
-    /** Rows left streaming by an app kill are no longer streaming. */
-    @Query("UPDATE chat_messages SET isStreaming = 0 WHERE isStreaming = 1")
-    suspend fun markInterruptedMessages(): Int
+    /** Rows left streaming by an app kill are no longer streaming. A row
+     * whose text is still blank gets the failure notice instead of
+     * staying a bare-empty completed row (build61 Python attempt). */
+    @Query(
+        "UPDATE chat_messages SET isStreaming = 0, " +
+            "text = CASE WHEN TRIM(text) = '' THEN :fallback ELSE text END " +
+            "WHERE isStreaming = 1 AND role = 'MODEL'"
+    )
+    suspend fun markInterruptedMessages(fallback: String): Int
 
     /** Conversation ids, newest first — drives restore + the drawer history. */
     @Query(
@@ -147,10 +154,26 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
     }
 }
 
+/** Shown instead of an empty bubble when a generation produced no visible text. */
+private const val FALLBACK_EMPTY_TEXT = "لم يصل رد واضح. جرّب إعادة المحاولة."
+
 /** Thin store over [ChatMessageDao]; all calls are suspending and best-effort safe. */
 class ChatHistoryStore(private val dao: ChatMessageDao) {
 
     constructor(ledger: AgentLedger) : this(ledger.chatMessageDao())
+
+    /**
+     * P0 fix (build61) — no path may persist an empty assistant message
+     * as completed. Blank final text means the generation produced
+     * nothing visible; the row shows the failure notice instead.
+     * (Mid-stream updates are NOT guarded — blank is normal while the
+     * parser is still buffering the head of the stream.)
+     */
+    private fun safeCompletedText(text: String): String {
+        if (text.isNotBlank()) return text
+        Log.w("MusaChat", "P0: blank assistant text replaced with fallback on completion")
+        return FALLBACK_EMPTY_TEXT
+    }
 
     /** The user message is saved immediately, as a finished row. */
     suspend fun saveUserMessage(
@@ -209,7 +232,8 @@ class ChatHistoryStore(private val dao: ChatMessageDao) {
         statsElapsedMs: Long? = null,
         statsChars: Int? = null
     ) {
-        dao.complete(id, text, statsElapsedMs, statsChars)
+        // P0 fix — a completed assistant row must NEVER be blank.
+        dao.complete(id, safeCompletedText(text), statsElapsedMs, statsChars)
     }
 
     /** Insert an already-finished assistant message in one write (no streaming row first). */
@@ -225,7 +249,8 @@ class ChatHistoryStore(private val dao: ChatMessageDao) {
                 id = id,
                 conversationId = conversationId,
                 role = "MODEL",
-                text = text,
+                // P0 fix — a completed assistant row must NEVER be blank.
+                text = safeCompletedText(text),
                 isStreaming = false,
                 source = source,
                 statsElapsedMs = null,
@@ -237,7 +262,8 @@ class ChatHistoryStore(private val dao: ChatMessageDao) {
 
     /** A failed generation keeps its error text, marked finished (not streaming). */
     suspend fun failAssistantMessage(id: Long, text: String) {
-        dao.complete(id, text, null, null)
+        // P0 fix — a completed assistant row must NEVER be blank.
+        dao.complete(id, safeCompletedText(text), null, null)
     }
 
     /** Live conversation stream; the ViewModel loads it once at init. */
@@ -252,6 +278,6 @@ class ChatHistoryStore(private val dao: ChatMessageDao) {
 
     /** Mark rows left streaming by an app kill as finished (shown as incomplete). */
     suspend fun markInterruptedMessages() {
-        dao.markInterruptedMessages()
+        dao.markInterruptedMessages(FALLBACK_EMPTY_TEXT)
     }
 }
