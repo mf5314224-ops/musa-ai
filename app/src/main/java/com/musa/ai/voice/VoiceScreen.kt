@@ -51,9 +51,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.musa.ai.MusaAccent
 import com.musa.ai.MusaApplication
-import com.musa.ai.MaterialTheme.colorScheme.surface
 import com.musa.ai.MusaOnDeviceGreen
-import com.musa.ai.MaterialTheme.colorScheme.onSurface
 
 /**
  * Phase 3.0 — full-duplex voice screen (Arabic, RTL, same Material3
