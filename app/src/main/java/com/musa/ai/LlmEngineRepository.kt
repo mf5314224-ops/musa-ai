@@ -33,8 +33,12 @@ sealed interface GenerationUpdate {
     /** Running full text (after think-block stripping). */
     data class Token(val fullText: String) : GenerationUpdate
 
-    /** Stream finished, with timing stats. */
-    data class Done(val stats: GenStats) : GenerationUpdate
+    /**
+     * Stream finished, with timing stats. [finalText] is the final visible
+     * text (the parser's flush) — the ViewModel finalizes from it, so a
+     * sampled stream can never lose the last chunk to the sampler.
+     */
+    data class Done(val stats: GenStats, val finalText: String = "") : GenerationUpdate
 }
 
 class LlmEngineRepository(
@@ -94,22 +98,33 @@ class LlmEngineRepository(
      * Stream a reply as a cold [Flow] of [GenerationUpdate]. Callers
      * collect with `collectLatest` so starting a new generation cancels
      * the previous stream instead of stacking two inferences.
+     *
+     * [mode] selects the conversation build: CHAT (chat prompt, no
+     * tools) for direct questions, AGENT (agent prompt + tools) for
+     * the agent loop's Reply action.
      */
     fun generateFlow(
         model: ModelInfo,
         prompt: String,
-        thinkingEnabled: Boolean
+        thinkingEnabled: Boolean,
+        mode: ConversationMode = ConversationMode.CHAT,
+        generationConfig: GenerationConfig = GenerationConfig.STAGE_1
     ): Flow<GenerationUpdate> = callbackFlow {
+        // The final flush token (thinkParser.finish()) is emitted just
+        // before Done; capture it so Done always carries the final text.
+        var lastText = ""
         engine.generateStreaming(
             model = model,
             prompt = prompt,
             thinkingEnabled = thinkingEnabled,
-            onToken = { trySend(GenerationUpdate.Token(it)) },
+            onToken = { lastText = it; trySend(GenerationUpdate.Token(it)) },
             onDone = {
-                trySend(GenerationUpdate.Done(it))
+                trySend(GenerationUpdate.Done(it, lastText))
                 close()
             },
-            onError = { close(it) }
+            onError = { close(it) },
+            mode = mode,
+            generationConfig = generationConfig
         )
         awaitClose()
     }
