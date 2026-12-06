@@ -16,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -257,6 +258,9 @@ private fun ProbeScreen(activity: ComponentActivity) {
     var running by mutableStateOf(false)
     var model by mutableStateOf<ModelInfo>(ModelCatalog.QWEN_06B)
     val runner = remember { ProbeRunner(ctx) }
+    val scrollState = rememberScrollState()
+    // Fix D — auto-scroll to the newest log line as it arrives.
+    LaunchedEffect(log) { scrollState.animateScrollTo(scrollState.maxValue) }
 
     fun runOne(block: suspend () -> Unit) {
         if (running) return
@@ -270,11 +274,18 @@ private fun ProbeScreen(activity: ComponentActivity) {
         }
     }
 
-    fun emit(line: String) {
+    // Fix D (re-audit) — emit is SUSPENDING: the Main state post uses
+    // withContext instead of a fire-and-forget launch, so the state is
+    // guaranteed set before emit returns. The old launch silently stopped
+    // taking effect after native inference started, freezing the on-screen
+    // log at the Phase A header while the file log stayed complete.
+    // All callers are suspend (runAll / runOne lambdas). File log is
+    // unchanged and stays the source of truth.
+    suspend fun emit(line: String) {
         logBuffer.append(line).append('\n')
         val snapshot = logBuffer.toString()
-        scope.launch(Dispatchers.Main) { log = snapshot }
-        scope.launch(Dispatchers.IO) { runner.appendLog(line) }
+        withContext(Dispatchers.Main) { log = snapshot }
+        runner.appendLog(line)
     }
 
     suspend fun runAll() {
@@ -303,7 +314,7 @@ private fun ProbeScreen(activity: ComponentActivity) {
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("Musa Probe — empty-generation diagnosis")
