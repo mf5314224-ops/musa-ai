@@ -29,6 +29,49 @@ class Planner {
         private val CHAT_WORDS = listOf(
             "المحادثة", "الدردشة", "ارجع", "chat"
         )
+        /**
+         * Fix 7 — explicit phone-action verbs. Deliberately tight: broad
+         * words ("غير", "اعمل", "بدل") are NOT here — as substrings they
+         * would misroute ordinary conversation into the agent loop.
+         * "افتح" already matches "افتحلي" and "شغل" matches "شغلي"
+         * (substring check); "شغّل" needs its own entry (the shadda
+         * breaks the "شغل" substring).
+         */
+        private val PHONE_ACTION_WORDS = listOf(
+            "افتح", "شغّل", "شغل", "أغلق", "اغلق", "أرسل", "ارسل", "اتصل",
+            "احفظ", "امسح", "غيّر", "نفّذ", "نفذ", "تنفيذ",
+            "على هاتفي", "في الهاتف", "على التليفون", "في التليفون"
+        )
+    }
+
+    /**
+     * Fix 7 — fast intent router. Runs BEFORE planning, at the start of
+     * the turn, and is the SINGLE decider (Correction B): the caller
+     * routes on this result alone and never asks Planner.plan() whether
+     * a turn is chat or a task. The DEFAULT is CHAT: the Planner's own
+     * default for unknown text is a single Reply subgoal, so routing it
+     * direct changes nothing except skipping the loop overhead.
+     * Phone-task signals win over everything else — an explicit action
+     * ("افتح الإعدادات") is a task even when phrased as a question.
+     * NAVIGATION and CALCULATION are split out so the caller (and the
+     * trace) can tell a nav task from a calculation from a generic
+     * phone action (ACTION: time reads, phone verbs).
+     */
+    fun classifyTurn(text: String): TurnIntent {
+        val lower = text.lowercase()
+        val isNavigation =
+            SETTINGS_WORDS.any { it in text } ||
+                DOWNLOAD_WORDS.any { it in text } ||
+                CHAT_WORDS.any { it in text }
+        if (isNavigation) return TurnIntent.NAVIGATION
+        if (parsePercentage(text) != null || parseCalculation(text) != null) {
+            return TurnIntent.CALCULATION
+        }
+        val isAction =
+            TIME_WORDS.any { it in lower || it in text } ||
+                PHONE_ACTION_WORDS.any { it in text }
+        if (isAction) return TurnIntent.ACTION
+        return TurnIntent.CHAT
     }
 
     /**

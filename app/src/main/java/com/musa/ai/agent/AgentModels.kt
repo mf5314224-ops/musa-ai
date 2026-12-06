@@ -13,6 +13,18 @@ package com.musa.ai.agent
  * whole loop is unit-testable on the JVM.
  */
 
+/**
+ * Fix 7 — fast intent routing at the start of a turn (2026-12-06).
+ * IntentRouter is the SINGLE decider (Correction B): CHAT is a knowledge
+ * / conversational question with no phone action — it bypasses the
+ * Planner → Operator → Reflector loop entirely and goes straight to
+ * on-device/cloud chat. ACTION is an explicit phone task (navigation is
+ * split out as NAVIGATION; calculations as CALCULATION) and enters the
+ * loop. Planner.plan() only DECOMPOSES a task the router already
+ * decided — it never re-classifies, so the two logics cannot disagree.
+ */
+enum class TurnIntent { CHAT, ACTION, CALCULATION, NAVIGATION }
+
 /** One step the Operator can emit. The Operator emits exactly one action per turn. */
 sealed interface AgentAction {
     /** Answer the user with the on-device model. */
