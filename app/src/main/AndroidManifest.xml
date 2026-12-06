@@ -33,6 +33,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Probe activity (diagnostic only): separate :probe process, adb-only. -->
+        <activity
+            android:name=".probe.ProbeActivity"
+            android:exported="true"
+            android:process=":probe"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 
 </manifest>
