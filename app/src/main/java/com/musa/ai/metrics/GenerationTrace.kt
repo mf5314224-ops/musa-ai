@@ -59,6 +59,13 @@ data class GenerationTrace(
     val visibleCharCount: Int?,
     /** True when the final visible text was empty (before the fallback). */
     val emptyFinal: Boolean,
+    /**
+     * Fix C (re-audit) — how many times the library executed a MusaTools
+     * function during this turn's generation (null when no generation ran
+     * or no stats exist). A large count with an empty answer is the
+     * signature of the automatic tool-call loop.
+     */
+    val toolCallCount: Int?,
     /** Error text / type for failed turns, null otherwise. */
     val errorType: String?,
     /** COMPLETED | COMPLETED_AFTER_THINKING_RETRY | EMPTY_AFTER_RETRY | ERROR | AGENT_FAILED | ... */
@@ -90,6 +97,7 @@ class TurnTrace(
     var rawCharCount: Int? = null
     var visibleCharCount: Int? = null
     var emptyFinal: Boolean = false
+    var toolCallCount: Int? = null
     var errorType: String? = null
     var finishReason: String? = null
     var plannerInput: String? = null
@@ -113,6 +121,7 @@ class TurnTrace(
         rawCharCount = rawCharCount,
         visibleCharCount = visibleCharCount,
         emptyFinal = emptyFinal,
+        toolCallCount = toolCallCount,
         errorType = errorType,
         finishReason = finishReason,
         plannerInput = plannerInput?.take(MAX_TEXT_CHARS),
@@ -148,7 +157,8 @@ object GenerationTraceLog {
             "req=${trace.requestId} route=${trace.route} model=${trace.modelId} " +
                 "thinking=${trace.thinkingEnabled} finish=${trace.finishReason} " +
                 "rawChars=${trace.rawCharCount} visibleChars=${trace.visibleCharCount} " +
-                "emptyFinal=${trace.emptyFinal} error=${trace.errorType}"
+                "emptyFinal=${trace.emptyFinal} toolCalls=${trace.toolCallCount} " +
+                "error=${trace.errorType}"
         )
     }
 
