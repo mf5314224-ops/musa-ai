@@ -9,6 +9,7 @@ import com.musa.ai.agent.ScreenState
 import com.musa.ai.agent.Subgoal
 import com.musa.ai.agent.SubgoalStatus
 import com.musa.ai.agent.TaskProgress
+import com.musa.ai.agent.TurnIntent
 import com.musa.ai.data.AgentLedger
 import com.musa.ai.data.AgentRunEntity
 import com.musa.ai.data.AgentStepEntity
@@ -1231,5 +1232,106 @@ class ThinkParserTest {
         parser.finish()
         assertEquals("مسودة</think>جواب.", parser.rawText)
         assertEquals("جواب.", parser.visibleText())
+    }
+}
+
+// ---- Fix 7 tests: fast intent router (DirectChat bypass) ----
+
+class ClassifyTurnTest {
+
+    private val planner = Planner()
+
+    @Test
+    fun knowledgeQuestion_goesDirectChat() {
+        assertEquals(
+            TurnIntent.CHAT,
+            planner.classifyTurn("ما هو علم الفيزياء؟ أعطني شرحا يتخطى 1000 كلمة")
+        )
+    }
+
+    @Test
+    fun capitalQuestion_goesDirectChat() {
+        assertEquals(TurnIntent.CHAT, planner.classifyTurn("ما هي عاصمة مصر؟"))
+    }
+
+    @Test
+    fun explanationRequest_goesDirectChat() {
+        assertEquals(
+            TurnIntent.CHAT,
+            planner.classifyTurn("اشرح لي كيف يعمل الذكاء الاصطناعي")
+        )
+    }
+
+    @Test
+    fun greeting_goesDirectChat() {
+        assertEquals(TurnIntent.CHAT, planner.classifyTurn("مرحبا، كيف حالك؟"))
+    }
+
+    @Test
+    fun navigationCommand_goesNavigation() {
+        assertEquals(TurnIntent.NAVIGATION, planner.classifyTurn("افتح الإعدادات"))
+    }
+
+    @Test
+    fun calculation_goesCalculation() {
+        assertEquals(TurnIntent.CALCULATION, planner.classifyTurn("احسب 5 + 3"))
+    }
+
+    @Test
+    fun percentage_goesCalculation() {
+        assertEquals(TurnIntent.CALCULATION, planner.classifyTurn("كم 15% من 850"))
+    }
+
+    @Test
+    fun timeQuestion_goesAction() {
+        assertEquals(TurnIntent.ACTION, planner.classifyTurn("الساعة كم دلوقتي؟"))
+    }
+
+    @Test
+    fun phoneControlPrompt_goesAction() {
+        assertEquals(
+            TurnIntent.ACTION,
+            planner.classifyTurn("ما المهام التي تستطيع تنفيذها على هاتفي؟")
+        )
+    }
+}
+
+// ---- Refinement C tests: thinking budget cap + isolated thinking text ----
+
+class ThinkingBudgetTest {
+
+    @Test
+    fun thinkingOverflow_tripsAfterBudgetWithoutCloseTag() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        parser.feed("x".repeat(3000)) // long thinking draft, no </think>
+        assertTrue(parser.thinkingOverflow)
+    }
+
+    @Test
+    fun thinkingOverflow_doesNotTripOnShortDraft() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        parser.feed("مسودة قصيرة")
+        assertFalse(parser.thinkingOverflow)
+    }
+
+    @Test
+    fun thinkingOverflow_doesNotTripAfterCloseTag() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        parser.feed("x".repeat(3000) + "</think>القاهرة هي عاصمة مصر.")
+        assertFalse(parser.thinkingOverflow)
+    }
+
+    @Test
+    fun thinkingText_returnsDraftBeforeCloseTag() {
+        val parser = ThinkStreamParser(expectThinking = true)
+        parser.feed("مسودة تفكير</think>القاهرة هي عاصمة مصر.")
+        assertEquals("مسودة تفكير", parser.thinkingText)
+    }
+
+    @Test
+    fun thinkingText_emptyWhenThinkingNotExpected() {
+        val parser = ThinkStreamParser(expectThinking = false)
+        parser.feed("القاهرة هي عاصمة مصر.")
+        assertEquals("", parser.thinkingText)
     }
 }
