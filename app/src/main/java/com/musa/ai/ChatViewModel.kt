@@ -44,7 +44,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -163,6 +162,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Fix 1 — throttle for the agent-path DB updates (see updateAgentMessage). */
     private var lastAgentPersistMs = 0L
+
+    /**
+     * Fix C (re-audit) — tool-call counter for the current agent run:
+     * total times the library executed a MusaTools function across all
+     * Reply generations in this run. Reset at the start of runAgentTask,
+     * accumulated in generateFullText, read into the trace in RunFinished.
+     * A Reply that spins the automatic tool-call loop shows up here as a
+     * large count with an empty answer.
+     */
+    private var agentToolCallsTotal: Int = 0
 
     private val _ui = MutableStateFlow(
         ChatUiState(
@@ -718,6 +727,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
         _ui.update { it.copy(messages = it.messages + agentMsg) }
         trace?.route = "AGENT_TASK"
+        // Fix C — reset the run-level tool-call counter (accumulated in
+        // generateFullText, read into the trace in RunFinished).
+        agentToolCallsTotal = 0
         // Fix 1 — the agent message row is created as streaming up front.
         viewModelScope.launch {
             try {
@@ -824,6 +836,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         // plan + operator + reflector trail for this turn).
                         trace?.displayedFinalOutput = traceText(finalText)
                         trace?.visibleCharCount = finalText.length
+                        // Fix C — tool-call counter for this run (0 means
+                        // the library never executed a MusaTools function;
+                        // a large count with an empty Reply proves the
+                        // automatic tool-call loop).
+                        trace?.toolCallCount = agentToolCallsTotal
                         trace?.finishTimeMs = System.currentTimeMillis()
                         trace?.finishReason = if (result.completed) "COMPLETED" else "AGENT_FAILED"
                         trace?.let { GenerationTraceLog.add(it.toTrace()) }
@@ -924,8 +941,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // it meant a flow that completed with zero Token updates
                 // returned a successful EMPTY reply, which the agent path
                 // then persisted as a bare-empty completed row.
-                if (update is GenerationUpdate.Done) fullText = update.finalText
+                // Re-audit guard (same as streamOnDeviceOnce): never let a
+                // blank Done flush blank a good answer from the Tokens.
+                if (update is GenerationUpdate.Done) {
+                    if (update.finalText.isNotBlank()) fullText = update.finalText
+                }
             }
+            // Fix C — tool-call counter (re-audit): how many times the
+            // library actually executed one of MusaTools' functions during
+            // this generation. Read after the collect returns; also read
+            // in the catch below, so a failed generation keeps its count.
+            agentToolCallsTotal += MusaTools.toolCallCount
             // P0 fix — a generation with no visible output is a FAILURE,
             // never a successful empty string.
             if (fullText.isBlank()) {
@@ -937,6 +963,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (e: Throwable) {
             // P0 fix — surface native Errors as failures, never as empty success.
+            // Fix C — keep the tool-call count even for a failed generation.
+            agentToolCallsTotal += MusaTools.toolCallCount
             Result.failure(e)
         }
     }
@@ -1161,6 +1189,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     // (and no thinking text) is ever stored in a trace.
                     trace?.rawCharCount = outcome.stats.chars
                     trace?.visibleCharCount = finalText.length
+                    // Fix C — tool-call counter for this generation.
+                    trace?.toolCallCount = outcome.stats.toolCalls
                     trace?.emptyFinal = false
                     trace?.finishTimeMs = System.currentTimeMillis()
                     trace?.finishReason = if (attempt == 0) "COMPLETED" else "COMPLETED_AFTER_THINKING_RETRY"
@@ -1190,6 +1220,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     trace?.emptyFinal = true
                     trace?.rawCharCount = outcome.stats?.chars
                     trace?.visibleCharCount = 0
+                    // Fix C — tool-call counter (null when Done never
+                    // arrived, i.e. no engine stats exist for this turn).
+                    trace?.toolCallCount = outcome.stats?.toolCalls
                     trace?.finishTimeMs = System.currentTimeMillis()
                     if (thinkingForTurn && attempt == 0) {
                         // Silent fallback: one retry with Thinking OFF.
@@ -1277,14 +1310,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * One streaming attempt. Returns Ok (with the final visible text from
-     * Done — sampling-safe), Empty (nothing visible), or Failed.
+     * One streaming attempt. Returns Ok (with the final visible text),
+     * Empty (nothing visible), or Failed.
      * The flicker guard (Fix 2) lives here: a Token update never replaces
      * visible content with an empty or SHORTER text mid-stream — a late
      * orphan `</think>` can make the parser return "" after content was
-     * shown. The final text is corrected at Done. `sample(40)` (Refinement
-     * A) cuts recompositions to at most one per 40 ms; Done carries the
-     * final text, so the last chunk can never be lost to the sampler.
+     * shown. The final text is taken from Done when it arrives non-blank,
+     * else from the last non-blank Token text — no single dropped update
+     * can empty a generation.
+     *
+     * Re-audit fix (2026-12-06): the old `.sample(40)` (Refinement A)
+     * is REMOVED. `sample` does NOT flush its pending value when the
+     * upstream closes (kotlinx-coroutines 1.8.1 Delay.kt — "the latest
+     * element is not emitted if it does not fit into the sampling
+     * window"), so the final `Done` update was dropped on essentially
+     * every generation and `finalText` stayed "" even though the tokens
+     * arrived. Token rate is ~5-6/s, so the 40 ms throttle was solving a
+     * problem that does not exist; build52 ran this same path with no
+     * sampler at all.
      */
     private suspend fun streamOnDeviceOnce(
         model: ModelInfo,
@@ -1309,13 +1352,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         return try {
             var finalText = ""
+            // Last non-blank Token text — the fallback final text if Done
+            // never arrives (see KDoc: a dropped Done must not empty a
+            // generation that already streamed visible tokens).
+            var lastTokenText = ""
             var finalStats: GenStats? = null
             // collectLatest: a new prompt cancels the old stream.
+            // NO .sample() here: sample drops the final Done on upstream
+            // close (no flush), which emptied every generation in build61+.
             repository.generateFlow(model, withTips(prompt, tips), thinking)
-                .sample(40)
                 .collectLatest { update ->
                     when (update) {
                         is GenerationUpdate.Token -> {
+                            if (update.fullText.isNotBlank()) lastTokenText = update.fullText
                             // Patch 1: the parser emits "" while it
                             // buffers a thinking draft — that is not a
                             // first token. Record latency only for the
@@ -1360,17 +1409,29 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         is GenerationUpdate.Done -> {
-                            finalText = update.finalText
+                            // Guard: a late orphan `</think>` can make the
+                            // parser flush "" — never let Done blank a good
+                            // answer accumulated from the Tokens.
+                            if (update.finalText.isNotBlank()) finalText = update.finalText
                             finalStats = update.stats
                         }
                     }
                 }
-            if (finalText.isBlank()) {
+            // Finalize from Done if it arrived, else from the accumulated
+            // Token text — the outcome must not depend on Done delivery.
+            val effectiveFinal = finalText.ifBlank { lastTokenText }
+            if (effectiveFinal.isBlank()) {
                 StreamOutcome.Empty("EMPTY_FINAL", finalStats)
             } else {
                 StreamOutcome.Ok(
-                    finalText,
-                    finalStats ?: GenStats(0, finalText.length)
+                    effectiveFinal,
+                    // Done carries engine stats; if it never arrived, the
+                    // turn duration is the honest fallback (never 0 for a
+                    // generation that visibly streamed).
+                    finalStats ?: GenStats(
+                        (System.currentTimeMillis() - sendStartMs).coerceAtLeast(0),
+                        effectiveFinal.length
+                    )
                 )
             }
         } catch (e: CancellationException) {

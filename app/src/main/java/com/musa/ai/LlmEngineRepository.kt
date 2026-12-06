@@ -36,8 +36,14 @@ sealed interface GenerationUpdate {
 
     /**
      * Stream finished, with timing stats. [finalText] is the final visible
-     * text (the parser's flush) — the ViewModel finalizes from it, so a
-     * sampled stream can never lose the last chunk to the sampler.
+     * text (the parser's flush) — the ViewModel finalizes from it when it
+     * arrives non-blank, else from the last non-blank Token text.
+     *
+     * Re-audit correction (2026-12-06): the old claim that "a sampled
+     * stream can never lose the last chunk to the sampler" was FALSE —
+     * `sample` does not flush its pending value on upstream close, so
+     * Done was dropped on essentially every generation in build61+.
+     * The ViewModel no longer samples; do NOT re-add a sampler here.
      */
     data class Done(val stats: GenStats, val finalText: String = "") : GenerationUpdate
 }
