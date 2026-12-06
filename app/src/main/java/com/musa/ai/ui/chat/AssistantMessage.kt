@@ -64,7 +64,20 @@ fun AssistantMessage(
             .padding(horizontal = 4.dp)
     ) {
         Text(
-            text = message.text.ifBlank { "…" },
+            // Correction A (ChatGPT code review, 2026-12-06): the flicker
+            // was THIS line — `text.ifBlank { "…" }`. When ThinkParser
+            // returned "" the cell showed "…", then flipped to the real
+            // text. Fixed in the UI ONLY: non-empty text shows; while
+            // streaming with nothing visible yet the text is empty and the
+            // single LoadingIndicator below ("موسى بيكتب…") is the only
+            // indicator; a completed empty reply shows an explicit message
+            // instead of a bare empty cell. ThinkParser's buffering is
+            // INTENTIONAL (anti thinking-leak protection) and is untouched.
+            text = when {
+                message.text.isNotBlank() -> message.text
+                message.isStreaming -> ""
+                else -> "لم يتمكن موسى من توليد إجابة."
+            },
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface
         )
