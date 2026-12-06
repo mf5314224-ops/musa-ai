@@ -1,5 +1,7 @@
 package com.musa.ai.metrics
 
+import android.util.Log
+
 /**
  * Fix 9 — per-turn generation diagnostic trace (2026-12-06).
  *
@@ -138,6 +140,16 @@ object GenerationTraceLog {
     fun add(trace: GenerationTrace) {
         if (traces.size >= MAX_TRACES) traces.removeFirst()
         traces.addLast(trace)
+        // P0 fix — the in-memory list is invisible from a bug report:
+        // mirror every trace to logcat (counts + reason only, never raw
+        // text) so a failed generation can be diagnosed from a capture.
+        Log.i(
+            "MusaTrace",
+            "req=${trace.requestId} route=${trace.route} model=${trace.modelId} " +
+                "thinking=${trace.thinkingEnabled} finish=${trace.finishReason} " +
+                "rawChars=${trace.rawCharCount} visibleChars=${trace.visibleCharCount} " +
+                "emptyFinal=${trace.emptyFinal} error=${trace.errorType}"
+        )
     }
 
     @Synchronized
