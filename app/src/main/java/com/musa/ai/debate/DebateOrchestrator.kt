@@ -442,6 +442,9 @@ class LocalModelProposalGenerator(
             when (update) {
                 is GenerationUpdate.Token -> finalText = update.fullText
                 is GenerationUpdate.Done -> finalText = update.finalText.ifEmpty { finalText }
+                // CI #116: 'when' must be exhaustive — proposal generation
+                // runs with thinking off, so ThinkingActive carries no text.
+                is GenerationUpdate.ThinkingActive -> { /* nothing to collect */ }
             }
         }
         val text = finalText.trim()
