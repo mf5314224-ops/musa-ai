@@ -780,7 +780,7 @@ class ExecutionEngine(
             StepAction.BACK, StepAction.HOME -> true
             StepAction.SWIPE -> step.targetX != null && step.targetY != null
             StepAction.CAPTURE_AND_ANALYSE -> activeCaptureSession?.isLive() == true || ocrEngine != null || visionAnalyser != null
-            StepAction.SHELL -> shizukuShell?.isAvailable() == true
+            StepAction.SHELL -> shizukuShell != null && ShizukuShell.isAvailable()
         }
         entries += log(
             step.id,
