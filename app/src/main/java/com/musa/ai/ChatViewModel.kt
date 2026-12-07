@@ -96,6 +96,18 @@ sealed class DownloadState {
     object Idle : DownloadState()
     data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : DownloadState()
     data class Error(val message: String) : DownloadState()
+    /**
+     * C-047 — the download was cancelled by the user (or by leaving the
+     * screen). This is NOT a failure: the .part is kept and the UI
+     * offers resume with the exact kept byte count. [totalBytes] is the
+     * last server-declared total seen during the download (catalog size
+     * when no total was learned yet).
+     */
+    data class Cancelled(
+        val modelId: String,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : DownloadState()
 }
 
 data class ChatUiState(
@@ -108,6 +120,20 @@ data class ChatUiState(
     val downloadedIds: Set<String> = emptySet(),
     val downloadState: DownloadState = DownloadState.Idle,
     val downloadingModelId: String? = null,
+    /**
+     * C-047 — true once the user has reached the chat at least once
+     * (a model downloaded, or cloud enabled). Once true, deleting the
+     * last local model never yanks them back to the Download screen:
+     * they stay in chat with a notice (ChatGPT §4). Persisted.
+     */
+    val hasEnteredChat: Boolean = false,
+    /**
+     * C-047 — kept partial-download bytes per model id (0/absent when
+     * nothing is kept). Powers the "تم الاحتفاظ بـ X ميجا" resume line
+     * on the Download screen and in Settings. Refreshed by
+     * [ChatViewModel.refreshDownloaded].
+     */
+    val resumedBytes: Map<String, Long> = emptyMap(),
     val backend: BackendChoice = BackendChoice.AUTO_GPU,
     val thinkingEnabled: Boolean = false,
     val cloudEnabled: Boolean = false,
@@ -199,6 +225,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     private var cloudJob: Job? = null
     private var generationJob: Job? = null
+    /** C-047 — the in-flight model download, so the UI can cancel it. */
+    private var downloadJob: Job? = null
 
     /**
      * Fix 1 (Correction D) — the ACTIVE conversation id. Every
@@ -241,6 +269,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             selectedCloudModelId = prefs.getString("selected_cloud_model", CloudModels.DEFAULT_ID)
                 ?.takeIf { CloudModels.isTextChatModel(it) } ?: CloudModels.DEFAULT_ID,
             hfToken = prefs.getString("hf_token", "") ?: "",
+            hasEnteredChat = prefs.getBoolean("has_entered_chat", false),
             darkMode = runCatching {
                 DarkModePreference.valueOf(
                     prefs.getString("dark_mode", DarkModePreference.SYSTEM.name)
@@ -344,8 +373,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshDownloaded() {
         val ctx = getApplication<Application>()
+        val downloaded = ModelManager.downloadedModels(ctx).map { m -> m.id }.toSet()
+        val resumed = ModelCatalog.ALL.associate { model ->
+            model.id to ModelManager.downloadedPartBytes(ctx, model)
+        }.filterValues { it > 0 }
         _ui.update {
-            it.copy(downloadedIds = ModelManager.downloadedModels(ctx).map { m -> m.id }.toSet())
+            it.copy(downloadedIds = downloaded, resumedBytes = resumed)
+        }
+        if (downloaded.isNotEmpty()) markEnteredChat()
+    }
+
+    /**
+     * C-047 — the user has reached the chat at least once. Once true,
+     * deleting the last local model never re-gates them to the Download
+     * screen (ChatGPT §4). Persisted so a returning user is never
+     * re-gated, even after an app restart.
+     */
+    private fun markEnteredChat() {
+        if (!_ui.value.hasEnteredChat) {
+            prefs.edit().putBoolean("has_entered_chat", true).apply()
+            _ui.update { it.copy(hasEnteredChat = true) }
         }
     }
 
@@ -495,6 +542,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun setCloud(enabled: Boolean, key: String) {
         prefs.edit().putBoolean("cloud_enabled", enabled).putString("gemini_key", key).apply()
         _ui.update { it.copy(cloudEnabled = enabled, geminiKey = key) }
+        // C-047 — enabling cloud IS entering the chat: the user must
+        // never be re-gated to the Download screen afterwards.
+        if (enabled) markEnteredChat()
     }
 
     /**
@@ -527,6 +577,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 cloudEnabled = if (hasKey) true else it.cloudEnabled
             )
         }
+        // C-047 — picking a cloud model with a key turns cloud on, which
+        // is entering the chat (see setCloud).
+        if (hasKey) markEnteredChat()
     }
 
     fun setHfToken(token: String) {
@@ -540,6 +593,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ModelManager.deleteModel(ctx, model)
         refreshDownloaded()
         _ui.update { it.copy(engineState = EngineState.NOT_LOADED) }
+        // C-047 (ChatGPT §4) — deleting the last local model must NOT
+        // force the user out of chat. The gate (MainActivity +
+        // currentRoute) no longer fires once hasEnteredChat is true, so
+        // the user stays here: post a notice in the conversation, keep
+        // the history untouched, and offer the two ways forward. The
+        // notice is UI-only (not saved to Room): if they try to send
+        // on-device, sendOnDevice re-announces the missing model.
+        val state = _ui.value
+        if (state.downloadedIds.isEmpty() && state.hasEnteredChat) {
+            val notice = if (state.cloudEnabled) {
+                "ملاحظة: تم حذف النموذج المحلي «${model.displayName}». محادثتك وتاريخها محفوظان. ستستمر المحادثة على Gemini السحابي، وتقدر تحمّل نموذجاً محلياً في أي وقت من الإعدادات."
+            } else {
+                "ملاحظة: تم حذف النموذج المحلي «${model.displayName}». محادثتك وتاريخها محفوظان ولم يُحذف شيء منها. للمتابعة فعّل Gemini السحابي من الإعدادات أو حمّل نموذجاً آخر."
+            }
+            _ui.update {
+                it.copy(messages = it.messages + ChatMessage(id = nextId++, role = Role.MODEL, text = notice))
+            }
+        }
     }
 
     /**
@@ -567,35 +638,64 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         val state = _ui.value
         if (state.downloadState is DownloadState.Downloading) return
-        viewModelScope.launch {
+        downloadJob?.cancel()
+        // Last server-declared total seen (for the Cancelled state's
+        // "X / Y ميجا" line); starts at the catalog size.
+        var lastTotal = model.sizeBytes
+        downloadJob = viewModelScope.launch {
             _ui.update {
                 it.copy(
                     downloadState = DownloadState.Downloading(0, model.sizeBytes),
                     downloadingModelId = model.id
                 )
             }
-            val result = ModelManager.download(
-                ctx, model,
-                hfToken = _ui.value.hfToken.ifBlank { null }
-            ) { downloaded, total ->
-                _ui.update {
-                    it.copy(downloadState = DownloadState.Downloading(downloaded, total))
+            try {
+                val result = ModelManager.download(
+                    ctx, model,
+                    hfToken = _ui.value.hfToken.ifBlank { null }
+                ) { downloaded, total ->
+                    lastTotal = total
+                    _ui.update {
+                        it.copy(downloadState = DownloadState.Downloading(downloaded, total))
+                    }
                 }
-            }
-            result.onSuccess {
-                refreshDownloaded()
-                _ui.update {
-                    it.copy(downloadState = DownloadState.Idle, downloadingModelId = null)
+                result.onSuccess {
+                    refreshDownloaded()
+                    markEnteredChat()
+                    _ui.update {
+                        it.copy(downloadState = DownloadState.Idle, downloadingModelId = null)
+                    }
+                }.onFailure { e ->
+                    _ui.update {
+                        it.copy(
+                            downloadState = DownloadState.Error(e.message ?: "فشل التحميل"),
+                            downloadingModelId = null
+                        )
+                    }
                 }
-            }.onFailure { e ->
+            } catch (e: CancellationException) {
+                // C-047 (ChatGPT Fix 4) — cancellation is NOT a failure:
+                // the .part is kept and the UI offers resume. Re-honouring
+                // the cancellation keeps structured concurrency honest.
+                val kept = ModelManager.downloadedPartBytes(ctx, model)
                 _ui.update {
                     it.copy(
-                        downloadState = DownloadState.Error(e.message ?: "فشل التحميل"),
+                        downloadState = DownloadState.Cancelled(model.id, kept, lastTotal),
                         downloadingModelId = null
                     )
                 }
+                throw e
             }
         }
+    }
+
+    /**
+     * C-047 — cancel the in-flight model download. The .part is kept
+     * for resume (this is a pause, not a delete: delete lives in
+     * [deleteModel] and removes file + .part + verified size).
+     */
+    fun cancelDownload() {
+        downloadJob?.cancel()
     }
 
     fun send() {
@@ -1016,7 +1116,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val state = _ui.value
         return when {
             state.showSettings || state.showMemory -> AppScreen.SETTINGS
-            state.downloadedIds.isEmpty() && !state.cloudEnabled -> AppScreen.DOWNLOAD
+            state.downloadedIds.isEmpty() && !state.cloudEnabled && !state.hasEnteredChat -> AppScreen.DOWNLOAD
             else -> AppScreen.CHAT
         }
     }
