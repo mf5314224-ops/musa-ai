@@ -4,7 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.devtools.ksp") version "2.3.10"
+    id("com.google.devtools.ksp")
     id("app.cash.paparazzi") version "1.3.5"
 }
 
@@ -51,6 +51,12 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    // C-046 (coordinator-applied): keep traineddata uncompressed in the
+    // APK so TessDataProvisioner can use assets.openFd().length (< 1 ms)
+    // instead of decompressing 5.55 MB on every check (~100 ms).
+    androidResources {
+        noCompress += "traineddata"
+    }
 }
 
 // Kotlin 2.4 removed the old kotlinOptions DSL (jvmTarget = "17" is now an
@@ -88,16 +94,36 @@ dependencies {
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
+    // C-027 (Round 3) — WorkManager 2.10.5, pinned in
+    // council/round2/VERSION_PINS.md §(a); unblocks C-002
+    // (DebateForegroundService is a dataSync foreground service).
+    // 2.12.0 is the upgrade candidate ONLY — not pinned: its
+    // compileSdk-34 compatibility is unverified (see C-027 note).
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
     // Verdict 3(b): Migration tests run against a real DB.
     testImplementation("androidx.room:room-testing:2.8.5")
     // Phase 3.0 — OkHttp for the Gemini Live WebSocket (full-duplex voice).
     // 4.12.0 is the stable release; no other new dependency is allowed.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // C-027 (Round 3) — Tesseract4Android 4.9.0 (Standard variant), the
+    // OCR engine for C-019 (VERSION_PINS.md §c): ML Kit Text Recognition
+    // v2 has no Arabic script model, so it cannot satisfy the mandatory
+    // Arabic + English requirement. Published via JitPack — see
+    // settings.gradle.kts. C-029 still has to delete the ML Kit path
+    // from OcrEngine; this line only makes C-019 compilable.
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.11.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("app.cash.paparazzi:paparazzi:1.3.5")
+    // C-041 — instrumented-test deps for SecondVirtualDisplayExperimentTest
+    // (the second-createVirtualDisplay dispute settler). Added as
+    // declarations only: no local build was run in this round, so
+    // compilation is verified by CI (C-032), not here.
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
@@ -113,23 +139,36 @@ ksp {
 // settings explicitly (Gradle's own proxy config does not reach it).
 // Credentials are read from the existing Gradle proxy config, not hardcoded.
 tasks.withType<Test>().configureEach {
+    // C-042 (Round 6): `f` is hoisted out of the apply block on purpose —
+    // the gate below needs it, and a val declared inside apply {} is not
+    // visible outside it.
+    val f = listOf(
+        file("/home/hatch/.gradle/gradle.properties"),
+        file("/root/.gradle/gradle.properties")
+    ).firstOrNull { it.exists() }
     val proxyProps = Properties().apply {
-        val candidates = listOf(
-            file("/home/hatch/.gradle/gradle.properties"),
-            file("/root/.gradle/gradle.properties")
-        )
-        val f = candidates.firstOrNull { it.exists() }
         if (f != null) f.inputStream().use { load(it) }
     }
-    val proxyUser = proxyProps.getProperty("systemProp.https.proxyUser", "hatch-runtime")
-    val proxyPass = proxyProps.getProperty("systemProp.https.proxyPassword", "")
-    systemProperty("https.proxyHost", "hatch-egress-proxy")
-    systemProperty("https.proxyPort", "3128")
-    systemProperty("https.proxyUser", proxyUser)
-    systemProperty("https.proxyPassword", proxyPass)
-    systemProperty("http.proxyHost", "hatch-egress-proxy")
-    systemProperty("http.proxyPort", "3128")
-    systemProperty("http.proxyUser", proxyUser)
-    systemProperty("http.proxyPassword", proxyPass)
+    // C-042 (Round 6): the proxy system properties are set ONLY when a
+    // proxy properties file actually exists on this machine (the `f !=
+    // null` load above). On GitHub Actions there is no such file, so no
+    // proxy properties are set at all — the previous unconditional
+    // systemProperty calls pointed Robolectric's SDK-download JVM at
+    // "hatch-egress-proxy", which does not resolve in CI
+    // (UnknownHostException) and broke the test worker before any test
+    // ran. java.net.preferIPv4Stack stays unconditional: it is a plain
+    // JVM flag, not a proxy setting.
+    if (f != null) {
+        val proxyUser = proxyProps.getProperty("systemProp.https.proxyUser", "hatch-runtime")
+        val proxyPass = proxyProps.getProperty("systemProp.https.proxyPassword", "")
+        systemProperty("https.proxyHost", "hatch-egress-proxy")
+        systemProperty("https.proxyPort", "3128")
+        systemProperty("https.proxyUser", proxyUser)
+        systemProperty("https.proxyPassword", proxyPass)
+        systemProperty("http.proxyHost", "hatch-egress-proxy")
+        systemProperty("http.proxyPort", "3128")
+        systemProperty("http.proxyUser", proxyUser)
+        systemProperty("http.proxyPassword", proxyPass)
+    }
     systemProperty("java.net.preferIPv4Stack", "true")
 }
