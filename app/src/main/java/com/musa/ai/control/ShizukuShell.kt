@@ -85,10 +85,12 @@
  *     shouldShowRequestPermissionRationale(), requestPermission(code),
  *     addBinderReceivedListener/addBinderDeadListener,
  *     addRequestPermissionResultListener, getUid(), isPreV11().
- *   - Shizuku.newProcess() is used here because it still exists in the
- *     13.1.x API, BUT the official changelog (13.1.1) says "Prepare to
- *     remove Shizuku#newProcess, developers should have to use UserService
- *     instead". Treat newProcess as a deprecating transport: the typed
+ *   - Shizuku.newProcess() is used here. It is PUBLIC in the pinned
+ *     13.0.0 API but was made PRIVATE in 13.1.5 (verified by javap on the
+ *     real AARs, CI #117) — so the pin stays at 13.0.0. The official
+ *     changelog (13.1.1) says "Prepare to remove Shizuku#newProcess,
+ *     developers should have to use UserService instead". Treat
+ *     newProcess as a deprecating transport: the typed
  *     [ShellOp] layer is transport-independent, so swapping it for a
  *     UserService transport later touches one method ([runPrivileged]).
  *     The exact on-device Shizuku start procedure on the Honor 600 Pro was
@@ -302,6 +304,9 @@ class ShizukuShell {
         } catch (e: Exception) {
             -1
         }
+
+        /** True when a privileged call can be attempted right now. */
+        fun isAvailable(): Boolean = isBinderAlive() && isPermissionGranted()
     }
 
     /** Authorizer for privileged operations. Null = deny everything. */
@@ -361,9 +366,6 @@ class ShizukuShell {
         }
     }
 
-    /** True when a privileged call can be attempted right now. */
-    fun isAvailable(): Boolean = isBinderAlive() && isPermissionGranted()
-
     /**
      * Runs one allow-listed operation. Order: availability -> human
      * authorisation -> execution -> audit. Never throws; failures are
@@ -416,9 +418,10 @@ class ShizukuShell {
      * The only method that touches the Shizuku API. Spawns the privileged
      * process, drains stdout/stderr, enforces the timeout, and destroys the
      * process on timeout. NOTE (upstream deprecation): Shizuku 13.1.1
-     * prepares to remove newProcess in favour of UserService; when the
-     * pinned version drops it, replace this method only — [run] and
-     * [ShellOp] stay unchanged.
+     * prepares to remove newProcess in favour of UserService; the pin is
+     * 13.0.0 because 13.1.5 made newProcess private (CI #117, verified by
+     * javap). If the pin is ever raised past 13.0.0, replace this method
+     * only — [run] and [ShellOp] stay unchanged.
      */
     private suspend fun runPrivileged(argv: Array<String>): ShellResult =
         withContext(Dispatchers.IO) {
