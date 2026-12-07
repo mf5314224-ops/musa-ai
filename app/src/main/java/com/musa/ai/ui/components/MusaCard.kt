@@ -1,5 +1,6 @@
 package com.musa.ai.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
@@ -16,11 +17,16 @@ import androidx.compose.ui.unit.dp
  * approval banner). One shape, one surface, one elevation — the old screens
  * each styled their own cards slightly differently, which is part of why the
  * app felt inconsistent.
+ *
+ * 2026-12-07: optional [border] (default null = no border) for the
+ * glassmorphism identity — cards use a 1.dp hairline border
+ * ([MusaColors.GlassBorder]) and approval cards an amber border.
  */
 @Composable
 fun MusaCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    border: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -34,7 +40,8 @@ fun MusaCard(
             modifier = modifier,
             shape = shape,
             colors = colors,
-            elevation = elevation
+            elevation = elevation,
+            border = border
         ) {
             Column(modifier = Modifier.padding(12.dp)) { content() }
         }
@@ -43,7 +50,8 @@ fun MusaCard(
             modifier = modifier,
             shape = shape,
             colors = colors,
-            elevation = elevation
+            elevation = elevation,
+            border = border
         ) {
             Column(modifier = Modifier.padding(12.dp)) { content() }
         }
