@@ -101,6 +101,11 @@ dependencies {
     // CI #115: WorkManager 2.10.5 needs compileSdk 35+ (checkDebugAarMetadata
     // failed on 34) — compileSdk raised to 36; targetSdk stays 34.
     implementation("androidx.work:work-runtime-ktx:2.10.5")
+    // C-013 — Shizuku 13.1.5, pinned in council/round2/VERSION_PINS.md §(b).
+    // CI #116: ShizukuShell.kt does not compile without these
+    // (Unresolved reference 'rikka' / 'Shizuku').
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     // Verdict 3(b): Migration tests run against a real DB.
     testImplementation("androidx.room:room-testing:2.8.5")
     // Phase 3.0 — OkHttp for the Gemini Live WebSocket (full-duplex voice).
