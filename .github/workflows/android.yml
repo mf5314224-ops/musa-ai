@@ -4,6 +4,11 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      regenerate-v2-schema:
+        description: 'Force regeneration of 2.json from the real v2 commit (C-037), even if the committed 2.json already looks genuine'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,8 +17,22 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      # C-037 (Round 5) — ref + full history, both load-bearing:
+      # - `ref: ${{ github.ref_name }}`: actions/checkout@v4 without
+      #   ref checks out the triggering commit in detached HEAD, in
+      #   which `git push` has no current branch to push from and
+      #   fails (exit 128) — which is exactly how the Round 4
+      #   commit-back step was doomed to warn forever. With a branch
+      #   ref the action checks out a real local branch, so the
+      #   commit-back push below works.
+      # - `fetch-depth: 0`: the C-037 v2-schema step searches GitHub
+      #   history for the last v2 commit; a shallow clone (default
+      #   depth 1) has no history to search.
       - name: Check out
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
 
       # JDK 21 (not 17): litertlm-android is compiled with Java 21, so the
       # unit-test JVM must be 21+ or MusaToolsTest fails with
@@ -29,8 +48,367 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace --no-daemon
+      # C-037 (Round 5) — GATE 0: pin the toolchain before anything
+      # compiles. The pinned triple is read from the project's own
+      # build files (no invented numbers): AGP 8.11.1 and Kotlin 2.4.0
+      # from build.gradle.kts, Gradle 8.13 from setup-gradle above.
+      # Compatibility (documented, not assumed):
+      # - AGP 8.11 requires Gradle >= 8.13 (developer.android.com,
+      #   "Update Gradle" table) — 8.13 satisfies it exactly.
+      # - KGP 2.4.0-2.4.10 supports Gradle 7.6.3-9.5.0 and AGP
+      #   8.5.2-9.1.0 (kotlinlang.org, "Configure a Gradle project") —
+      #   Gradle 8.13 and AGP 8.11.1 are both inside those ranges.
+      # - Kotlin 2.4 requires AGP 8.5.2+ (developer.android.com,
+      #   "AGP, D8, and R8 versions required for Kotlin versions").
+      # - JDK 21 is required by the project itself (litertlm-android
+      #   is compiled with Java 21; see the JDK step above).
+      # Any drift fails here, fast, instead of surfacing as a
+      # mysterious compile/KSP error three steps later.
+      - name: Verify toolchain versions (C-037)
+        run: |
+          set -euo pipefail
+          version_in_range() {
+            # $1 = version, $2 = min, $3 = max (inclusive, sort -V).
+            lowest="$(printf '%s\n%s\n%s\n' "$2" "$1" "$3" | sort -V | head -n 1)"
+            highest="$(printf '%s\n%s\n%s\n' "$2" "$1" "$3" | sort -V | tail -n 1)"
+            [ "${lowest}" = "$2" ] && [ "${highest}" = "$3" ]
+          }
+          gradle --version
+          GRADLE_VERSION="$(gradle --version | awk '/^Gradle / {print $2}')"
+          AGP_VERSION="$(grep -oP 'id\("com\.android\.application"\) version "\K[^"]+' build.gradle.kts)"
+          KOTLIN_VERSION="$(grep -oP 'id\("org\.jetbrains\.kotlin\.android"\) version "\K[^"]+' build.gradle.kts)"
+          KSP_VERSION="$(grep -oP 'id\("com\.google\.devtools\.ksp"\) version "\K[^"]+' build.gradle.kts)"
+          echo "Gradle=${GRADLE_VERSION} AGP=${AGP_VERSION} Kotlin=${KOTLIN_VERSION} KSP=${KSP_VERSION}"
+          [ -n "${GRADLE_VERSION}" ] && [ -n "${AGP_VERSION}" ] && [ -n "${KOTLIN_VERSION}" ] && [ -n "${KSP_VERSION}" ] || { echo "::error::Could not read a pinned toolchain version from build.gradle.kts."; exit 1; }
+          [ "${GRADLE_VERSION}" = "8.13" ] || { echo "::error::Gradle must be 8.13 (pinned by setup-gradle; AGP 8.11 requires >= 8.13), got ${GRADLE_VERSION}."; exit 1; }
+          [ "${AGP_VERSION}" = "8.11.1" ] || { echo "::error::AGP must be 8.11.1 (pinned in build.gradle.kts), got ${AGP_VERSION}."; exit 1; }
+          [ "${KOTLIN_VERSION}" = "2.4.0" ] || { echo "::error::Kotlin must be 2.4.0 (pinned in build.gradle.kts), got ${KOTLIN_VERSION}."; exit 1; }
+          [ "${KSP_VERSION}" = "2.3.10" ] || { echo "::error::KSP must be 2.3.10 (pinned in build.gradle.kts), got ${KSP_VERSION}."; exit 1; }
+          version_in_range "${GRADLE_VERSION}" "7.6.3" "9.5.0" || { echo "::error::Gradle ${GRADLE_VERSION} is outside the KGP 2.4.0 supported range 7.6.3-9.5.0."; exit 1; }
+          version_in_range "${AGP_VERSION}" "8.5.2" "9.1.0" || { echo "::error::AGP ${AGP_VERSION} is outside the KGP 2.4.0 supported range 8.5.2-9.1.0."; exit 1; }
+          JAVA_VERSION="$(java -version 2>&1 | head -n 1)"
+          case "${JAVA_VERSION}" in
+            *'"21.'*) echo "JDK 21 confirmed: ${JAVA_VERSION}" ;;
+            *) echo "::error::JDK 21 is required (litertlm-android is compiled with Java 21), got: ${JAVA_VERSION}"; exit 1 ;;
+          esac
+          echo "Toolchain verified: Gradle 8.13 + AGP 8.11.1 + Kotlin 2.4.0 + KSP 2.3.10 + JDK 21."
+
+      # C-032 (Round 4) — GATE 1: compile Kotlin FIRST, before any
+      # packaging. This is the first real compile of the Round 1–3 code
+      # (the build60 lesson: brace balance cannot catch unresolved
+      # references), so it must fail here — fast, with the compiler's
+      # own error — instead of after a long assembleDebug.
+      # NOTE: there is NO Gradle wrapper in this repo (no gradlew, no
+      # gradle/wrapper/), so every step below uses the `gradle` binary
+      # installed by setup-gradle above — NOT ./gradlew, which would
+      # fail with "file not found". See council/round4/C-032_CI_MIGRATION.md.
+      # C-042 (Round 6): this gate runs BEFORE the v2-schema worktree
+      # step below (it used to run after it). A compile break in the
+      # current code must fail the job in ~1 minute instead of after
+      # the v2 worktree build; the v2 step is skipped entirely on a
+      # compile failure. It does not need 2.json: compileDebugKotlin
+      # runs KSP for the CURRENT schema (3.json) only.
+      - name: Compile Kotlin (gate)
+        run: gradle :app:compileDebugKotlin --stacktrace --no-daemon
+
+
+      # C-037 (Round 5) — P0 FIX (Gemini Round 4 verdict, confirmed
+      # against the code): `gradle :app:clean :app:assembleDebug`
+      # runs KSP for the CURRENT schema only (3.json). KSP never
+      # regenerates a previous version, so the committed 2.json keeps
+      # its placeholder hash "UNVERIFIED — CI regenerates" and the
+      # Assert step below fails deterministically (exit 1) — and even
+      # past that, MigrationTest would fail on the fake hash. 2.json
+      # must therefore be generated ONCE from the real v2 code and
+      # committed: v2 is frozen (no v2 device code changes any more),
+      # so the generated file is final. This step finds the last v2
+      # commit in GitHub history (parent of the commit that introduced
+      # `version = 3`), builds it in an isolated worktree under
+      # $RUNNER_TEMP, verifies the generated 2.json, and installs it
+      # into app/schemas/ and the test assets. It is skipped when the
+      # committed 2.json is already genuine (no placeholder left) —
+      # unless forced via the workflow_dispatch input — so the extra
+      # build runs exactly once, on the first run after C-037.
+      # Why this path and not a hand-computed MD5: no authoritative
+      # published statement of Room 2.8.5's identityHash algorithm
+      # and canonical input was found (secondary sources disagree:
+      # MD5 vs SHA-256), so any hand-computed value would be a guess.
+      # Room itself, run on the real v2 code, is the only trustworthy
+      # generator. See council/round5/C-037_CI_FIRST_RESULTS.md.
+      - name: Generate Room v2 schema from v2 code (C-037)
+        run: |
+          set -euo pipefail
+          SCHEMA_DIR="app/schemas/com.musa.ai.data.MusaDatabase"
+          ASSETS_DIR="app/src/test/assets/schemas/com.musa.ai.data.MusaDatabase"
+          V2_JSON_FILE="${SCHEMA_DIR}/2.json"
+          FORCE_REGENERATE="${{ inputs.regenerate-v2-schema }}"
+          if [ "${FORCE_REGENERATE}" != "true" ] && ! grep -q "UNVERIFIED" "${V2_JSON_FILE}"; then
+            echo "2.json already carries a genuine identityHash — skipping v2 regeneration (C-037, generate-once)."
+            exit 0
+          fi
+          # 1. Find the last v2 commit: parent of the commit that
+          #    introduced `version = 3` in AgentLedger.kt. Walk the
+          #    candidates newest-first; the first whose parent still
+          #    declares version = 2 (and no ChatMessageEntity) is V2.
+          V2_COMMIT=""
+          for bump in $(git log --format=%H -S 'version = 3' -- app/src/main/java/com/musa/ai/data/AgentLedger.kt | head -n 10); do
+            parent="$(git rev-parse "${bump}^" 2>/dev/null || true)"
+            if [ -z "${parent}" ]; then
+              continue
+            fi
+            if git show "${parent}:app/src/main/java/com/musa/ai/data/AgentLedger.kt" 2>/dev/null | grep -q 'version = 2'; then
+              if git show "${parent}:app/src/main/java/com/musa/ai/data/AgentLedger.kt" 2>/dev/null | grep -q 'ChatMessageEntity::class'; then
+                echo "::warning::Parent ${parent} of ${bump} still mentions ChatMessageEntity; skipping."
+                continue
+              fi
+              V2_COMMIT="${parent}"
+              echo "Last v2 commit: ${V2_COMMIT} (parent of ${bump})"
+              break
+            fi
+          done
+          if [ -z "${V2_COMMIT}" ]; then
+            echo "::error::Could not find a v2 commit in history (no parent of a 'version = 3' commit declares version = 2). Fallback B2 is documented in council/round5/C-037_CI_FIRST_RESULTS.md."
+            exit 1
+          fi
+          # 2. Isolated worktree of the v2 code (never touches the
+          #    main checkout; removed on exit either way).
+          V2_WORKTREE="${{ runner.temp }}/musa-v2"
+          git worktree add "${V2_WORKTREE}" "${V2_COMMIT}"
+          trap 'git worktree remove --force "${V2_WORKTREE}"' EXIT
+          # 3. Diagnose the v2 toolchain before building it: the v2
+          #    tree predates the current pins, so print what it pins.
+          echo "--- v2 tree pins ---"
+          grep -E 'com\.android\.application|org\.jetbrains\.kotlin\.android|com\.google\.devtools\.ksp' "${V2_WORKTREE}/build.gradle.kts" || echo "::warning::Could not read v2 build pins from build.gradle.kts."
+          # 3b. C-042 (Round 6) — v2 toolchain compatibility guard.
+          # The v2 tree predates the current pins (Gradle 8.13, JDK 21,
+          # AGP 8.11.1, Kotlin 2.4.0, KSP 2.3.10), and the local project
+          # is NOT a git repo, so the v2 commit's pins could not be
+          # inspected while writing this step — no version numbers are
+          # assumed here. What IS checked, from the worktree's own
+          # build files, before any v2 build is attempted:
+          #  - AGP major version < 8 is a HARD FAIL: AGP 7.x cannot run
+          #    under Gradle 8.13 (AGP 8.0 is the first release that
+          #    supports Gradle 8), so building would fail with a
+          #    confusing Gradle/AGP error instead of this message.
+          #  - AGP / Kotlin / KSP versions that cannot be read at all
+          #    (v2 may declare them via a version catalog or Groovy
+          #    DSL instead of the `id(...) version "..."` form) are a
+          #    WARNING, not a failure: the v2 build itself is the
+          #    arbiter and will fail loudly if it is truly broken.
+          #  - Anything else (older-but-AGP-8 pins, e.g. AGP 8.5 with
+          #    Kotlin 2.0) is a WARNING: Gradle 8.13 + JDK 21 with
+          #    older AGP/Kotlin is UNVERIFIED — it may build, or it may
+          #    fail on the JDK/Gradle floor. If the v2 build fails,
+          #    the first thing to check is the printed pins below
+          #    against the GATE 0 compatibility table (AGP 8.11 needs
+          #    Gradle >= 8.13; KGP 2.4 needs AGP 8.5.2-9.1.0 and
+          #    Gradle 7.6.3-9.5.0; JDK 21 is required by litertlm).
+          #  - What the parent must still check once the remote is
+          #    reachable: the v2 commit's ACTUAL AGP/Kotlin/KSP pins
+          #    (git show <v2>:build.gradle.kts) and whether its
+          #    `version = 2` line carries a trailing comma (step 5
+          #    handles both shapes). If the v2 pins are AGP 7.x, the
+          #    fix is NOT to downgrade the runner — it is Fallback B2
+          #    (council/round5/C-037_CI_FIRST_RESULTS.md): generate
+          #    2.json outside CI from the v2 code with a matching
+          #    toolchain and commit it directly.
+          V2_AGP="$(grep -oP 'id\("com\.android\.application"\) version "\K[^"]+' "${V2_WORKTREE}/build.gradle.kts" 2>/dev/null || true)"
+          V2_KOTLIN="$(grep -oP 'id\("org\.jetbrains\.kotlin\.android"\) version "\K[^"]+' "${V2_WORKTREE}/build.gradle.kts" 2>/dev/null || true)"
+          V2_KSP="$(grep -oP 'id\("com\.google\.devtools\.ksp"\) version "\K[^"]+' "${V2_WORKTREE}/build.gradle.kts" 2>/dev/null || true)"
+          echo "v2 pins: AGP=${V2_AGP:-<unreadable>} Kotlin=${V2_KOTLIN:-<unreadable>} KSP=${V2_KSP:-<unreadable>} (runner: Gradle 8.13 + JDK 21)"
+          if [ -n "${V2_AGP}" ]; then
+            V2_AGP_MAJOR="$(printf '%s' "${V2_AGP}" | cut -d. -f1)"
+            case "${V2_AGP_MAJOR}" in
+              ''|*[!0-9]*) echo "::warning::Could not parse v2 AGP version '${V2_AGP}'; proceeding — the v2 build will fail loudly if the toolchain is incompatible." ;;
+              *) if [ "${V2_AGP_MAJOR}" -lt 8 ]; then
+                   echo "::error::v2 tree pins AGP ${V2_AGP}, which cannot run under Gradle 8.13 (AGP 8.0+ is required for Gradle 8). Use Fallback B2 (council/round5/C-037_CI_FIRST_RESULTS.md) instead of building v2 in this runner."
+                   exit 1
+                 fi ;;
+            esac
+            if [ "${V2_AGP}" != "8.11.1" ] || [ "${V2_KOTLIN}" != "2.4.0" ]; then
+              echo "::warning::v2 pins (AGP=${V2_AGP} Kotlin=${V2_KOTLIN}) differ from the current pins (AGP 8.11.1 / Kotlin 2.4.0); Gradle 8.13 + JDK 21 with these pins is unverified — if the v2 build below fails, check the pins first."
+            fi
+          else
+            echo "::warning::Could not read a v2 AGP version from the worktree build file (version catalog or Groovy DSL?); proceeding — the v2 build will fail loudly if the toolchain is incompatible."
+          fi
+          # 4. The v2 tree must have KSP, or KSP cannot write 2.json.
+          grep -rq 'com.google.devtools.ksp' "${V2_WORKTREE}/build.gradle.kts" "${V2_WORKTREE}/app/build.gradle.kts" || { echo "::error::v2 tree has no KSP plugin; it cannot generate 2.json. Fallback B2 is documented in council/round5/C-037_CI_FIRST_RESULTS.md."; exit 1; }
+          # 5. Enable schema export INSIDE THE WORKTREE ONLY (never
+          #    committed): the v2 tree predates the Round 3 export
+          #    config, so without this KSP would not write 2.json.
+          #    The patch touches build config only — no entity, DAO,
+          #    or migration line is changed, so the generated 2.json
+          #    still describes the true v2 entities.
+          V2_DB="${V2_WORKTREE}/app/src/main/java/com/musa/ai/data/AgentLedger.kt"
+          if grep -q 'exportSchema = false' "${V2_DB}"; then
+            sed -i 's/exportSchema = false/exportSchema = true/' "${V2_DB}"
+          elif ! grep -q 'exportSchema' "${V2_DB}"; then
+            # C-042 (Round 6): the v2 commit may write `version = 2)`
+            # with NO trailing comma. The old pattern `/version = 2,/`
+            # matched nothing in that case, so exportSchema was never
+            # added and the step failed at the assert below. Handle
+            # both shapes: with a comma, insert on the next line;
+            # without one, rewrite the line itself so the new argument
+            # lands INSIDE the @Database(...) parens (appending after
+            # a `version = 2)` line would put it outside the
+            # annotation and break compilation of the worktree copy).
+            if grep -q 'version = 2,' "${V2_DB}"; then
+              sed -i '/version = 2,/a\    exportSchema = true,' "${V2_DB}"
+            else
+              sed -i 's/version = 2)/version = 2,\n    exportSchema = true)/' "${V2_DB}"
+            fi
+          fi
+          grep -q 'exportSchema = true' "${V2_DB}" || { echo "::error::Could not enable exportSchema in the v2 worktree copy of AgentLedger.kt."; exit 1; }
+          V2_BUILD="${V2_WORKTREE}/app/build.gradle.kts"
+          if ! grep -q 'room.schemaLocation' "${V2_BUILD}"; then
+            printf '%s\n' '' '// C-037 (worktree-only patch): enable Room schema export so KSP writes 2.json.' 'ksp {' '    arg("room.schemaLocation", "$projectDir/schemas")' '}' >> "${V2_BUILD}"
+          fi
+          grep -q 'room.schemaLocation' "${V2_BUILD}" || { echo "::error::Could not enable room.schemaLocation in the v2 worktree copy of app/build.gradle.kts."; exit 1; }
+          # 6. Run KSP on the v2 tree; it writes 2.json. C-042
+          #    (Round 6): `:app:kspDebugKotlin` instead of
+          #    `:app:clean :app:assembleDebug` — only the schema is
+          #    needed here, and KSP alone is 2-3x faster than a full
+          #    assemble (no dexing, no APK packaging). `:app:clean`
+          #    is kept so a warm cache cannot leave KSP UP-TO-DATE
+          #    with no 2.json written.
+          (cd "${V2_WORKTREE}" && gradle :app:clean :app:kspDebugKotlin --stacktrace --no-daemon)
+          GENERATED="${V2_WORKTREE}/app/schemas/com.musa.ai.data.MusaDatabase/2.json"
+          if [ ! -f "${GENERATED}" ]; then
+            echo "::error::v2 build did not produce 2.json — schema export is not active in the v2 tree. Fallback B2 is documented in council/round5/C-037_CI_FIRST_RESULTS.md."
+            exit 1
+          fi
+          # 7. Verify the generated 2.json before installing it:
+          #    version 2, a real 32-char lowercase hex identityHash
+          #    (the format Room 2.8.5 writes — every published
+          #    example is 32 hex chars), no placeholder anywhere,
+          #    exactly the six v2 tables (no chat_messages), and the
+          #    setupQueries INSERT carrying the same hash.
+          V2_HASH="$(jq -r '.database.identityHash' "${GENERATED}")"
+          V2_VERSION="$(jq -r '.database.version' "${GENERATED}")"
+          [ "${V2_VERSION}" = "2" ] || { echo "::error::Generated schema version is ${V2_VERSION}, expected 2."; exit 1; }
+          case "${V2_HASH}" in
+            *UNVERIFIED*) echo "::error::Generated 2.json still carries the UNVERIFIED placeholder."; exit 1 ;;
+          esac
+          printf '%s' "${V2_HASH}" | grep -Eq '^[0-9a-f]{32}$' || { echo "::error::Generated identityHash '${V2_HASH}' is not a 32-char lowercase hex hash."; exit 1; }
+          V2_TABLES="$(jq -r '.database.entities[].tableName' "${GENERATED}" | sort | paste -sd' ' -)"
+          [ "${V2_TABLES}" = "agent_runs agent_steps archival_memories checklist_items macros tips" ] || { echo "::error::Generated 2.json tables are unexpected: ${V2_TABLES}"; exit 1; }
+          SETUP_HASH="$(jq -r '.database.setupQueries[] | select(test("INSERT"))' "${GENERATED}" | grep -o '[0-9a-f]\{32\}')"
+          [ "${SETUP_HASH}" = "${V2_HASH}" ] || { echo "::error::setupQueries hash (${SETUP_HASH}) does not match identityHash (${V2_HASH})."; exit 1; }
+          echo "Generated 2.json verified: version 2, identityHash ${V2_HASH}."
+          # 8. Install the genuine v2 schema where the Assert step,
+          #    the test assets, and commit-back expect it.
+          cp "${GENERATED}" "${V2_JSON_FILE}"
+          cp "${GENERATED}" "${ASSETS_DIR}/2.json"
+          echo "Installed genuine v2 schema (generated from ${V2_COMMIT})."
+
+      # C-032 — GATE 2: assembleDebug. Besides the APK, this runs KSP,
+      # which regenerates the official Room schema for the CURRENT
+      # version only (3.json) into
+      # app/schemas/com.musa.ai.data.MusaDatabase/. It does NOT
+      # regenerate 2.json — KSP never writes a previous version, so
+      # 2.json comes from the C-037 v2 step above (real v2 code) and
+      # must already be genuine before this step runs.
+      # :app:clean is included on purpose: a warm Gradle cache could
+      # otherwise leave the KSP task UP-TO-DATE and the placeholder
+      # schemas untouched, so clean forces KSP to execute and rewrite
+      # the schemas on every run.
+      - name: Build debug APK (regenerates Room schemas)
+        run: gradle :app:clean :app:assembleDebug --stacktrace --no-daemon
+
+      # C-032 — proof that the schemas are genuine: 2.json was
+      # installed by the C-037 v2 step above (generated from the real
+      # v2 code) and 3.json was regenerated by assembleDebug just
+      # now. If the placeholder "UNVERIFIED — CI regenerates"
+      # (C-027) is still in either file, the corresponding generator
+      # did not run and nothing downstream may be trusted.
+      - name: Assert Room schemas were regenerated
+        run: |
+          if grep -rq "UNVERIFIED" app/schemas/com.musa.ai.data.MusaDatabase/; then
+            echo "::error::Room schemas still contain the UNVERIFIED placeholder hash after assembleDebug — KSP did not regenerate them. See council/round4/C-032_CI_MIGRATION.md (diagnosis table)."
+            exit 1
+          fi
+          echo "Room schemas regenerated (real identityHash present)."
+          ls -l app/schemas/com.musa.ai.data.MusaDatabase/
+
+      # C-032 — install the regenerated schemas where MigrationTestHelper
+      # reads them from (test assets). The app/schemas/ copies were
+      # already overwritten in place by KSP in the step above.
+      - name: Install regenerated schemas into test assets
+        run: |
+          cp app/schemas/com.musa.ai.data.MusaDatabase/2.json app/schemas/com.musa.ai.data.MusaDatabase/3.json app/src/test/assets/schemas/com.musa.ai.data.MusaDatabase/
+          ls -l app/src/test/assets/schemas/com.musa.ai.data.MusaDatabase/
+          # C-037 — the test must never run against a placeholder
+          # copy: assert the installed test assets are genuine too.
+          if grep -rq "UNVERIFIED" app/src/test/assets/schemas/com.musa.ai.data.MusaDatabase/; then
+            echo "::error::Test-asset schemas still contain the UNVERIFIED placeholder hash after install."
+            exit 1
+          fi
+
+      # C-032 — GATE 3: the migration test, run ONLY after the genuine
+      # schemas are installed above. Green here is what "C-032 done"
+      # means; a failure stops the job (default if: success()) so no
+      # APK is uploaded and no release is created.
+      - name: Run MigrationTest
+        run: gradle :app:testDebugUnitTest --tests "com.musa.ai.MigrationTest" --stacktrace --no-daemon
+
+      # Gemini line review (2026-12-06): the MigrationTest step above
+      # was the ONLY test step, so the 15 new unit tests were compiled
+      # but never EXECUTED on CI. Tests now run only on CI (no phone
+      # tests), so CI must run them. F1CancelWaitTest is a top-level
+      # class in UnitTests.kt, so it needs its own --tests filter —
+      # "com.musa.ai.UnitTests" alone would not run it.
+      - name: Run unit tests (Gemini line review)
+        run: gradle :app:testDebugUnitTest --tests "com.musa.ai.UnitTests" --tests "com.musa.ai.F1CancelWaitTest" --tests "com.musa.ai.CaptureServiceStartPolicyTest" --tests "com.musa.ai.CaptureSessionTest" --tests "com.musa.ai.SessionExpiryWatchdogTest" --stacktrace --no-daemon
+
+      # C-037 (Round 5) — commit-back is now a HARD GATE, not
+      # best-effort. Round 4 left it `continue-on-error: true`: a
+      # failed push meant the repo kept the placeholder schemas while
+      # the release shipped — the tested schemas were not the
+      # committed ones, and nothing failed loudly. A failure now
+      # fails the job, for a documented reason: the release must not
+      # ship while the committed schemas differ from the ones
+      # MigrationTest just validated, and the next run would
+      # otherwise test the same placeholders again instead of the
+      # genuine files. A failed push still has a clear remedy:
+      # branch protection or a conflicting push — fix the protection
+      # or re-run; the schemas are regenerated every run until the
+      # commit lands (the v2 step re-runs while 2.json still carries
+      # the placeholder).
+      # After the push (or when nothing changed), the step verifies
+      # byte-for-byte that the committed files ARE the tested ones:
+      # it fetches origin/<branch> and compares sha256 fingerprints
+      # of all four schema files. A mismatch fails the job.
+      # The checkout step now passes ref: ${{ github.ref_name }}
+      # with fetch-depth: 0 (C-037, Gemini Round 4 verdict):
+      # actions/checkout without ref leaves a detached HEAD, in which
+      # `git push` has no current branch to push from (exit 128).
+      # The explicit `git checkout` below is kept as a safety net and
+      # is now a hard failure if it fails (no swallowed warning).
+      - name: Commit regenerated Room schemas back
+        run: |
+          set -euo pipefail
+          SCHEMA_FILES=(app/schemas/com.musa.ai.data.MusaDatabase/2.json app/schemas/com.musa.ai.data.MusaDatabase/3.json app/src/test/assets/schemas/com.musa.ai.data.MusaDatabase/2.json app/src/test/assets/schemas/com.musa.ai.data.MusaDatabase/3.json)
+          git checkout "${{ github.ref_name }}"
+          git config user.name "musa-ci"
+          git config user.email "musa-ci@users.noreply.github.com"
+          git add "${SCHEMA_FILES[@]}"
+          if git diff --cached --quiet; then
+            echo "Room schemas unchanged — nothing to commit."
+          else
+            git commit -m "chore: regenerate Room schemas (2.json, 3.json) [skip ci]"
+            git push
+            echo "Regenerated Room schemas committed."
+          fi
+          git fetch origin "${{ github.ref_name }}" --quiet
+          for f in "${SCHEMA_FILES[@]}"; do
+            local_sum="$(sha256sum "$f" | awk '{print $1}')"
+            remote_sum="$(git show "origin/${{ github.ref_name }}:$f" | sha256sum | awk '{print $1}')"
+            if [ "${local_sum}" != "${remote_sum}" ]; then
+              echo "::error::Committed $f differs from the tested file (sha256 ${local_sum} vs ${remote_sum}) — the tested schemas are not the committed ones."
+              exit 1
+            fi
+          done
+          echo "Verified: committed Room schemas are byte-identical to the tested ones."
 
       # Non-blocking: Paparazzi 1.3.5's test reporter crashes on Gradle 8.13
       # (NoClassDefFoundError for Gradle's internal TestFailure class) and
@@ -73,7 +451,13 @@ jobs:
           path: paparazzi-snapshots.zip
           if-no-files-found: error
 
+      # C-032 — the release is gated on everything above succeeding:
+      # `if: success()` is explicit here (a failed compile, a stale
+      # schema, or a failed MigrationTest already stops the job before
+      # this step, but the gate is stated, not implied). No release
+      # ships with a failing migration test.
       - name: Create release with APK
+        if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0-build${{ github.run_number }}
