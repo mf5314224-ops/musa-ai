@@ -1,6 +1,7 @@
 package com.musa.ai.debate
 
 import android.os.SystemClock
+import com.google.ai.edge.litertlm.Channel
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.ThinkingConfig
 
@@ -302,16 +303,20 @@ object ThinkingChannelBudget {
      * changes nothing for a Thinking-OFF turn. MUST be paired with
      * [extractThought] below — enabling the channel without reading
      * it reintroduces the empty-generation bug.
+     * CI #116: ConversationConfig.channels is List<Channel>, not
+     * List<String> (litertlm-android 0.19.1, verified against the
+     * real AAR: Channel(channelName, start, end)); the thought
+     * channel is delimited by <think> / </think>.
      */
-    fun channelsForThinking(thinkingEnabled: Boolean): List<String> =
-        if (thinkingEnabled) listOf(THOUGHT_CHANNEL_NAME) else emptyList()
+    fun channelsForThinking(thinkingEnabled: Boolean): List<Channel> =
+        if (thinkingEnabled) listOf(Channel(THOUGHT_CHANNEL_NAME, "<think>", "</think>")) else emptyList()
 
     /**
      * The channel list to pass as ConversationConfig.channels to
      * enable ONLY the thought channel. Kept for the C-026 callers
      * that name it; delegates to [channelsForThinking] (ON).
      */
-    fun thoughtChannelList(): List<String> = channelsForThinking(true)
+    fun thoughtChannelList(): List<Channel> = channelsForThinking(true)
 
     /**
      * Reads the reasoning tokens from a response message. Returns
