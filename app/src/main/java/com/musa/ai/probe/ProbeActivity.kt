@@ -39,6 +39,12 @@ import com.musa.ai.LlmEngine
 import com.musa.ai.ModelCatalog
 import com.musa.ai.ModelInfo
 import com.musa.ai.ModelManager
+import com.musa.ai.control.OcrBench
+import com.musa.ai.control.OcrBenchSessionReport
+import com.musa.ai.control.TessDataProvisioner
+import com.musa.ai.control.TesseractOcrEngine
+import com.musa.ai.metrics.currentRunContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -200,7 +206,11 @@ private class ProbeRunner(private val ctx: Context) {
         } catch (e: Throwable) {
             if (error == null) error = "${e.javaClass.simpleName}: ${e.message}"
         } finally {
-            try { engine.unload() } catch (_: Exception) { }
+            // C-038 — unload() is suspend + mutex-guarded now:
+            // never swallow a CancellationException from it (the
+            // mutex wait is cancellable), or a cancelled probe
+            // would report success.
+            try { engine.unload() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
         }
         return PhaseResult(
             phase = "C-app-generateStreaming",
@@ -303,11 +313,18 @@ private fun ProbeScreen(activity: ComponentActivity) {
         emit("--- Phase D: vanilla library, CPU ---")
         runner.runLibraryPhase("D-vanilla-CPU", model, Backend.CPU(), ConversationConfig())
             .also { results += it; emit(it.toLine()) }
+        // C-034 — Phase E: thought-channel proof (Qwen3-1.7B is the
+        // only thinking-capable model, regardless of the selector
+        // above). PASS iff "thought" in channels AND thoughtChars > 0;
+        // THOUGHT_ZERO is a documented result, not a hidden failure.
+        emit("--- Phase E: thinking channel, Qwen3-1.7B (Thinking ON) ---")
+        val thinkingResult = runThinkingProbe(ctx, ModelCatalog.QWEN_17B) { line -> emit(line) }
+        emit("thinking-probe verdict: ${thinkingResult.verdict}")
         val v = runner.verdict(results)
         emit(v)
-        val full = (results.map { it.toLine() } + v).joinToString("\n")
+        val full = (results.map { it.toLine() } + thinkingResult.toLine() + v).joinToString("\n")
         runner.writeResult(full + "\n")
-        emit("DONE — result written to files/probe_result.txt")
+        emit("DONE — result written to files/probe_result.txt + files/thinking_probe_result.txt")
     }
 
     Column(
@@ -346,11 +363,114 @@ private fun ProbeScreen(activity: ComponentActivity) {
                 enabled = !running,
                 onClick = {
                     runOne {
+                        emit("--- Phase E: thinking channel, Qwen3-1.7B (Thinking ON) ---")
+                        runThinkingProbe(ctx, ModelCatalog.QWEN_17B) { line -> emit(line) }
+                    }
+                }
+            ) { Text("E thinking") }
+            Button(
+                enabled = !running,
+                onClick = {
+                    runOne {
+                        // C-038 — THOUGHT_ZERO repeat protocol: the
+                        // same fixed probe 3 times, aggregated in
+                        // files/thinking_probe_repeat.txt. One PASS
+                        // in three proves the channel emits; three
+                        // zeros are a documented result, not a
+                        // hidden failure.
+                        emit("--- Phase E×3: thinking channel, 3 repeats, Qwen3-1.7B (Thinking ON) ---")
+                        runThinkingProbeRepeated(ctx, runs = 3, model = ModelCatalog.QWEN_17B) { line -> emit(line) }
+                    }
+                }
+            ) { Text("E×3 thinking") }
+            Button(
+                enabled = !running,
+                onClick = {
+                    runOne {
                         runner.runLibraryPhase("D-vanilla-CPU", model, Backend.CPU(), ConversationConfig())
                             .also { emit(it.toLine()) }
                     }
                 }
             ) { Text("D only") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                enabled = !running,
+                onClick = {
+                    runOne {
+                        // C-045 — OCR session, synthetic set ×3
+                        // (rendered text, best case only — CER here
+                        // does NOT prove real-screenshot accuracy).
+                        // Writes files/ocr_bench_session.txt with the
+                        // run context (device + app version +
+                        // timestamp) and the per-frame medians.
+                        emit("--- OCR session: synthetic ×3 (Tesseract ara+eng) ---")
+                        val provision = TessDataProvisioner.ensureInstalled(ctx)
+                        emit("tessdata provision: copied=${provision.copied} alreadyPresent=${provision.alreadyPresent} failed=${provision.failed}")
+                        val engine = TesseractOcrEngine(ctx)
+                        if (!engine.isAvailable()) {
+                            emit("OCR UNAVAILABLE: missing trained-data: ${engine.missingLanguages()} — session NOT run, no numbers invented.")
+                            return@runOne
+                        }
+                        val synthetic = OcrBench.runSyntheticRepeated(ctx, engine)
+                        val report = OcrBenchSessionReport(
+                            runContext = currentRunContext(ctx),
+                            engineUsed = "tesseract-ara+eng",
+                            apkBytes = OcrBench.apkBytes(ctx),
+                            trainedDataBytes = OcrBench.trainedDataBytes(ctx),
+                            syntheticResults = synthetic,
+                            realResults = emptyList()
+                        )
+                        OcrBench.writeSessionReport(ctx, report)
+                        for (line in report.toText().lines()) emit(line)
+                        emit("DONE — synthetic session written to files/ocr_bench_session.txt (REAL section: not run)")
+                    }
+                }
+            ) { Text("OCR ×3 synth") }
+            Button(
+                enabled = !running,
+                onClick = {
+                    runOne {
+                        // C-045 — OCR session, real frames ×3
+                        // (filesDir/ocr_frames/<id>.png — see the
+                        // device plan for the capture + transfer
+                        // steps). Missing frames are reported, never
+                        // faked; the real section has no CER, only
+                        // expected-word presence.
+                        emit("--- OCR session: real frames ×3 ---")
+                        val provision = TessDataProvisioner.ensureInstalled(ctx)
+                        emit("tessdata provision: copied=${provision.copied} alreadyPresent=${provision.alreadyPresent} failed=${provision.failed}")
+                        val engine = TesseractOcrEngine(ctx)
+                        if (!engine.isAvailable()) {
+                            emit("OCR UNAVAILABLE: missing trained-data: ${engine.missingLanguages()} — session NOT run, no numbers invented.")
+                            return@runOne
+                        }
+                        val load = OcrBench.loadRealFrames(ctx)
+                        if (load.missingIds.isNotEmpty()) {
+                            emit("real frames MISSING (not run, not faked): ${load.missingIds}")
+                        }
+                        if (load.frames.isEmpty()) {
+                            emit("OCR real session: no frames found in files/ocr_frames/ — nothing measured.")
+                            return@runOne
+                        }
+                        val real = OcrBench.runRealRepeated(ctx, engine, load.frames)
+                        val report = OcrBenchSessionReport(
+                            runContext = currentRunContext(ctx),
+                            engineUsed = "tesseract-ara+eng",
+                            apkBytes = OcrBench.apkBytes(ctx),
+                            trainedDataBytes = OcrBench.trainedDataBytes(ctx),
+                            syntheticResults = emptyList(),
+                            realResults = real
+                        )
+                        OcrBench.writeSessionReport(ctx, report)
+                        for (line in report.toText().lines()) emit(line)
+                        for ((_, bitmap) in load.frames) {
+                            try { bitmap.recycle() } catch (_: Exception) { }
+                        }
+                        emit("DONE — real session written to files/ocr_bench_session.txt (SYNTHETIC section: not run)")
+                    }
+                }
+            ) { Text("OCR real ×3") }
         }
         Text(log)
     }
