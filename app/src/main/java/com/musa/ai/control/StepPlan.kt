@@ -266,7 +266,7 @@ object GoalParser {
     }
 
     private fun parseSendGoal(text: String, lower: String): StepPlan? {
-        val (name, packageName) = findApp(text, lower)
+        val (name, packageName) = findApp(text, lower) ?: return null
         val steps = ArrayList<Step>()
         var index = 1
         if (name != null && packageName != null) {
