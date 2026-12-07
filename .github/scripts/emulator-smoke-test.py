@@ -473,6 +473,59 @@ def flow_pause_resume(out_dir):
     return True
 
 
+def install_apk(apk):
+    """Install the debug APK, robust against slow-TCG-emulator flakiness.
+
+    CI #145 attempt 2: the emulator booted with TCG forced, but the
+    streamed `adb install` failed with "Failure calling service
+    package: Broken pipe (32)" — the package service on a slow
+    software-emulated device drops the streamed install. That is an
+    environment flake, not an app bug. So: retry the streamed install
+    up to 3 times (30 s between attempts), then fall back to `adb push`
+    + `pm install` from /data/local/tmp (which avoids the
+    streamed-install path entirely). Fail only when every attempt is
+    exhausted, after printing each attempt's result.
+    """
+    for attempt in range(1, 4):
+        log(f"install attempt {attempt}/3: adb install {apk}...")
+        try:
+            r = adb("install", "-r", "-g", apk, timeout=300)
+            outcome = (f"rc={r.returncode} "
+                       f"stdout={r.stdout.strip()!r} "
+                       f"stderr={r.stderr.strip()!r}")
+            log(f"install attempt {attempt} result: {outcome}")
+            if "Success" in r.stdout:
+                log("install OK")
+                return
+        except subprocess.TimeoutExpired:
+            log(f"install attempt {attempt} result: timed out after 300 s")
+        if attempt < 3:
+            log("install attempt failed; waiting 30 s before retry...")
+            time.sleep(30)
+    log("all 3 streamed-install attempts failed; falling back to "
+        "adb push + pm install (avoids the streamed-install path)...")
+    try:
+        r = adb("push", apk, "/data/local/tmp/app-debug.apk", timeout=300)
+    except subprocess.TimeoutExpired:
+        fail(f"adb push of {apk} to /data/local/tmp timed out after 300 s")
+    log(f"adb push result: rc={r.returncode} "
+        f"stdout={r.stdout.strip()!r} stderr={r.stderr.strip()!r}")
+    if r.returncode != 0:
+        fail(f"adb push of {apk} to /data/local/tmp failed: "
+             f"{r.stdout.strip()} {r.stderr.strip()}")
+    try:
+        r = adb("shell", "pm", "install", "-r", "-g",
+                "/data/local/tmp/app-debug.apk", timeout=300)
+    except subprocess.TimeoutExpired:
+        fail("pm install from /data/local/tmp timed out after 300 s")
+    log(f"pm install result: rc={r.returncode} "
+        f"stdout={r.stdout.strip()!r} stderr={r.stderr.strip()!r}")
+    if "Success" not in r.stdout:
+        fail("pm install failed after 3 streamed attempts + push fallback: "
+             f"{r.stdout.strip()} {r.stderr.strip()}")
+    log("install OK (via push + pm install)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("apk", nargs="?", default="app-debug.apk")
@@ -491,10 +544,7 @@ def main():
     get_screen_size()
 
     log(f"installing {args.apk}...")
-    r = adb("install", "-r", "-g", args.apk, timeout=300)
-    if "Success" not in r.stdout:
-        fail(f"adb install failed: {r.stdout.strip()} {r.stderr.strip()}")
-    log("install OK")
+    install_apk(args.apk)
 
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1", timeout=60)
     time.sleep(8)
