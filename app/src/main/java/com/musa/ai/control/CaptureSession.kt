@@ -646,8 +646,12 @@ class CaptureSession(
      */
     fun checkExpiry(nowMs: Long = clock()): Boolean {
         if (!isExpired(nowMs)) return false
-        close(CaptureSessionCloseReason.TIMEOUT)
-        return true
+        // CI #131: the doc above promises "true only when this call
+        // actually closed it (first close)" — close() already returns
+        // exactly that, so return its result instead of a constant
+        // true. A second call on an already-closed session reported
+        // the same timeout again (and the engine audited it twice).
+        return close(CaptureSessionCloseReason.TIMEOUT)
     }
 
     /**
