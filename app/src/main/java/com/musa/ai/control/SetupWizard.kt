@@ -126,7 +126,7 @@ object PermissionChecks {
     /** True when Musa AI is an enabled notification listener. */
     fun isNotificationAccessEnabled(context: Context): Boolean {
         val enabled = Settings.Secure.getString(
-            context.contentResolver, Settings.Secure.ENABLED_NOTIFICATION_LISTENERS
+            context.contentResolver, "enabled_notification_listeners"
         ) ?: return false
         return enabled.contains("com.musa.ai", ignoreCase = true)
     }
