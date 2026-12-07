@@ -693,7 +693,7 @@ class ExecutionEngine(
     }
 
     /** One execution attempt of a step, via the highest available layer. */
-    private fun executeOnce(step: Step): Boolean {
+    private suspend fun executeOnce(step: Step): Boolean {
         if (service.emergencyStopRequested) return false
         return try {
             when (step.action) {
@@ -832,7 +832,7 @@ class ExecutionEngine(
     }
 
     /** OCR/vision analysis of one frame; the caller owns [frame] until here — it is recycled in finally. */
-    private fun analyseFrame(step: Step, frame: Bitmap): Boolean {
+    private suspend fun analyseFrame(step: Step, frame: Bitmap): Boolean {
         return try {
             val target = step.targetText
             val ocrText = ocrEngine?.let { engine ->
