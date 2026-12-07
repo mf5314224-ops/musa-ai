@@ -40,8 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.musa.ai.debate.DebateWindowDurationSection
+import com.musa.ai.debate.DebateWindowPreference
 
 /**
  * Settings: pick the model, the backend, thinking, and the optional
@@ -81,6 +81,12 @@ fun SettingsScreen(
             }
             info.versionName
         }.getOrNull() ?: "؟"
+    }
+    // C-040 — foreground-window duration choice (default 1h smoke).
+    // Loaded from SharedPreferences; saved on every change and applied
+    // to the service's active config for the NEXT window.
+    var debateWindow by remember {
+        mutableStateOf(DebateWindowPreference.load(context))
     }
 
     Column(
@@ -242,6 +248,17 @@ fun SettingsScreen(
                     enabled = state.selectedModel.thinkingCapable
                 )
             }
+
+            Divider(modifier = Modifier.padding(vertical = 16.dp))
+            // C-040 — foreground-window duration: 1h smoke / 2h / 5h,
+            // each with a plain description of what it proves.
+            DebateWindowDurationSection(
+                current = debateWindow,
+                onChange = {
+                    debateWindow = it
+                    DebateWindowPreference.save(context, it)
+                }
+            )
 
             Divider(modifier = Modifier.padding(vertical = 16.dp))
             SectionTitle("المظهر (فاتح / داكن)")

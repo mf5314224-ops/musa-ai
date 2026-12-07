@@ -50,20 +50,20 @@ fun DownloadScreen(
             text = "أهلاً بيك في موسى AI",
             fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
-            color = MusaPrimary
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "مساعد ذكي يعمل بالكامل على هاتفك — بدون إنترنت، بدون حساب، وبدون اشتراك.\n\nاختر نموذجاً وحمّله مرة واحدة، وبعدها يشتغل كل شيء على الجهاز نفسه.",
             fontSize = 16.sp,
-            color = MusaPrimary
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(20.dp))
         Text(
             text = "اختر النموذج:",
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
-            color = MusaPrimary
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(12.dp))
         for (model in models) {
@@ -94,7 +94,7 @@ fun DownloadScreen(
         Text(
             text = "نصيحة: حمّل النموذج على الواي فاي. النموذج الافتراضي حجمه 328 ميجا فقط.",
             fontSize = 13.sp,
-            color = Color.Gray
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -108,7 +108,7 @@ fun ModelCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MusaCard),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -118,12 +118,12 @@ fun ModelCard(
                         text = model.displayName,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MusaPrimary
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "${model.sizeLabel} • ${model.speedNote}",
                         fontSize = 13.sp,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (isDownloading) {
@@ -135,7 +135,7 @@ fun ModelCard(
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
-            Text(text = model.description, fontSize = 14.sp, color = MusaPrimary)
+            Text(text = model.description, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
             if (model.requiresToken) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
@@ -157,7 +157,7 @@ fun ModelCard(
                 Text(
                     text = "${downloadState.downloadedBytes / 1024 / 1024} / ${downloadState.totalBytes / 1024 / 1024} ميجا",
                     fontSize = 12.sp,
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

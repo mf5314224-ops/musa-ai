@@ -32,7 +32,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.musa.ai.debate.ThinkingChannelBudget
 import com.musa.ai.metrics.BenchmarkResult
+import com.musa.ai.metrics.GenerationTrace
 import com.musa.ai.metrics.GroundingChecks
 import com.musa.ai.metrics.MetricsSnapshot
 import com.musa.ai.metrics.onDeviceCostPerTaskUsd
@@ -54,7 +56,15 @@ fun ProofDashboardScreen(
     benchmarkResults: List<BenchmarkResult>,
     benchmarkRunning: Boolean,
     onBack: () -> Unit,
-    onRunBenchmark: () -> Unit
+    onRunBenchmark: () -> Unit,
+    /**
+     * C-038 — latest generation traces (max 10, in-memory only).
+     * This is the ONLY place the thinking-metrics line is shown:
+     * an advanced performance section for the owner, never the
+     * user-facing chat bubble. Default emptyList keeps older call
+     * sites compiling.
+     */
+    recentTraces: List<GenerationTrace> = emptyList()
 ) {
     val groundingScore = remember { GroundingChecks.score() }
     // §4a — system Back from the dashboard returns to chat.
@@ -342,6 +352,67 @@ fun ProofDashboardScreen(
                     fontSize = 15.sp,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+            }
+        }
+
+        // (e) C-038 — ADVANCED performance info: per-turn thinking
+        // + cloud-wait counters. This section is deliberately
+        // inside the Proof dashboard (opened on purpose from the
+        // drawer), NOT in chat: an ordinary user never sees
+        // thinking times, thought counts, retry trails, or cloud
+        // waits. Every line is measured counters only (the same
+        // formatThinkingLine as the old chat-bubble line, moved
+        // here unchanged in content). thoughtChars is a count of
+        // reasoning emitted, never a quality score; a 0 means the
+        // model emitted no thought on that turn.
+        DashboardSectionTitle("معلومات الأداء المتقدمة — آخر الأدوار (مقاسة فقط)")
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                if (recentTraces.isEmpty()) {
+                    Text(
+                        text = "لا أدوار مسجلة بعد في هذه الجلسة — أرسل سؤالاً ثم افتح اللوحة مجدداً.",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                for (trace in recentTraces.reversed()) {
+                    val modelLabel = if (trace.route == "CLOUD") {
+                        "سحابي — ${trace.cloudModelId ?: "Gemini"}"
+                    } else {
+                        "محلي — ${trace.modelId}"
+                    }
+                    Text(
+                        text = "$modelLabel • ${trace.route} • ${trace.finishReason ?: "—"}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (trace.thinkingWas == true) {
+                        Text(
+                            text = ThinkingChannelBudget.formatThinkingLine(
+                                thinkingMs = trace.thinkingMs,
+                                thoughtChars = trace.thoughtChars ?: 0,
+                                retried = (trace.retryAttempt ?: 0) > 0
+                            ),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (trace.route == "CLOUD" && trace.cloudElapsedMs != null) {
+                        Text(
+                            text = "زمن انتظار السحابة: ${trace.cloudElapsedMs} مللي ثانية • " +
+                                "محاولات: ${trace.cloudAttempts ?: 1}",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
             }
         }
 
