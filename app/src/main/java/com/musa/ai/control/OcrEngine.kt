@@ -300,7 +300,7 @@ class TesseractOcrEngine(
                 api.getUTF8Text() ?: ""
             } finally {
                 try {
-                    api.end()
+                    api.recycle()
                 } catch (e: Exception) {
                     // Best-effort release.
                 }
