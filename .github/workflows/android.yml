@@ -309,11 +309,19 @@ jobs:
       # 2.json comes from the C-037 v2 step above (real v2 code) and
       # must already be genuine before this step runs.
       # :app:clean is included on purpose: a warm Gradle cache could
-      # otherwise leave the KSP task UP-TO-DATE and the placeholder
-      # schemas untouched, so clean forces KSP to execute and rewrite
-      # the schemas on every run.
+      # otherwise leave the KSP task UP-TO-DATE, so clean forces KSP
+      # to execute on every run. Clean alone does NOT force a rewrite:
+      # CI #119 proved KSP executed yet 3.json kept its UNVERIFIED
+      # placeholder — Room 2.8.5 skips the write when the existing file
+      # is content-equal (Database.kt exportSchema() returns early on
+      # existing.isSchemaEqual(), and DatabaseBundle.isSchemaEqual()
+      # compares entities/views only, NOT identityHash). The placeholder
+      # 3.json carries the real v3 entities, so it counts as "equal".
+      # The rm -f below deletes it so KSP writes a fresh genuine file.
       - name: Build debug APK (regenerates Room schemas)
-        run: gradle :app:clean :app:assembleDebug --stacktrace --no-daemon
+        run: |
+          rm -f app/schemas/com.musa.ai.data.MusaDatabase/3.json
+          gradle :app:clean :app:assembleDebug --stacktrace --no-daemon
 
       # C-032 — proof that the schemas are genuine: 2.json was
       # installed by the C-037 v2 step above (generated from the real
@@ -323,6 +331,10 @@ jobs:
       # did not run and nothing downstream may be trusted.
       - name: Assert Room schemas were regenerated
         run: |
+          if [ ! -f app/schemas/com.musa.ai.data.MusaDatabase/3.json ]; then
+            echo "::error::3.json is missing after assembleDebug — KSP did not write it."
+            exit 1
+          fi
           if grep -rq "UNVERIFIED" app/schemas/com.musa.ai.data.MusaDatabase/; then
             echo "::error::Room schemas still contain the UNVERIFIED placeholder hash after assembleDebug — KSP did not regenerate them. See council/round4/C-032_CI_MIGRATION.md (diagnosis table)."
             exit 1
