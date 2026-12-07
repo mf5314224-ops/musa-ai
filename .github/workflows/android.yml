@@ -485,7 +485,14 @@ jobs:
   emulator-smoke-test:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    # The runner has no KVM: the emulator refuses software CPU emulation
+    # unless ANDROID_I_WANT_MY_TCG=yes forces TCG (emulator 37.3.10).
+    # Without it the job fails with "Software CPU emulation (-accel off)
+    # is not supported" (run #137 attempt 2). If TCG proves too slow or
+    # unusable, the fallback is Firebase Test Lab (Mahmoud's decision).
+    env:
+      ANDROID_I_WANT_MY_TCG: 'yes'
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -506,6 +513,7 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_6
+          emulator-boot-timeout: 1200
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: python3 .github/scripts/emulator-smoke-test.py apk/app-debug.apk --out-dir smoke-out
