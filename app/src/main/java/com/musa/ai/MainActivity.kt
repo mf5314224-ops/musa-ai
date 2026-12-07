@@ -106,17 +106,29 @@ fun MusaApp() {
                         onSelectModel = { vm.selectModel(it) },
                         onDownloadModel = { vm.downloadModel(it) },
                         onDeleteModel = { vm.deleteModel(it) },
+                        onCancelDownload = { vm.cancelDownload() },
                         onBackendChange = { vm.setBackend(it) },
                         onThinkingChange = { vm.setThinking(it) },
                         onCloudChange = { enabled, key -> vm.setCloud(enabled, key) },
                         onHfTokenChange = { vm.setHfToken(it) },
                         onDarkModeChange = { vm.setDarkMode(it) }
                     )
-                    ui.downloadedIds.isEmpty() && !ui.cloudEnabled -> DownloadScreen(
+                    // C-047 (ChatGPT §4) — the third leg: once the user
+                    // has entered the chat, a deleted last model must
+                    // NOT yank them back to the download screen (the
+                    // history stays, with a notice posted by
+                    // ChatViewModel.deleteModel). Same condition as
+                    // ChatViewModel.currentRoute().
+                    ui.downloadedIds.isEmpty() && !ui.cloudEnabled && !ui.hasEnteredChat -> DownloadScreen(
                         models = ModelCatalog.ALL,
+                        downloadedIds = ui.downloadedIds,
                         downloadState = ui.downloadState,
                         downloadingModelId = ui.downloadingModelId,
+                        // C-047 — the kept-part bytes for the "تم الاحتفاظ
+                        // بـ X ميجا" resume line, and the cancel action.
+                        resumedBytes = ui.resumedBytes,
                         onDownload = { vm.downloadModel(it) },
+                        onCancelDownload = { vm.cancelDownload() },
                         onOpenSettings = { vm.toggleSettings(true) }
                     )
                     // Musa Conversational UI prototype (2026-12-06) — the new

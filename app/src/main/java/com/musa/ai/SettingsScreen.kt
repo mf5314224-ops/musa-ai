@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,10 @@ fun SettingsScreen(
     onSelectModel: (ModelInfo) -> Unit,
     onDownloadModel: (ModelInfo) -> Unit,
     onDeleteModel: (ModelInfo) -> Unit,
+    // C-047 — cancel the in-flight download (pause, keeps the .part;
+    // delete is a separate action and removes file + .part + verified
+    // size). Default {} keeps existing test call sites compiling.
+    onCancelDownload: () -> Unit = {},
     onBackendChange: (BackendChoice) -> Unit,
     onThinkingChange: (Boolean) -> Unit,
     onCloudChange: (Boolean, String) -> Unit,
@@ -116,10 +121,17 @@ fun SettingsScreen(
 
         Column(modifier = Modifier.padding(16.dp)) {
             SectionTitle("النموذج على الجهاز")
+            Text(
+                text = "حجم التحميل كبير — يُفضّل استخدام الواي فاي لتوفير باقة الموبايل. الأحجام تقريبية وقد تختلف حسب إصدار الملف.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
             for (model in ModelCatalog.ALL) {
                 val downloaded = state.downloadedIds.contains(model.id)
                 val selected = state.selectedModel.id == model.id
                 val isDownloading = state.downloadingModelId == model.id
+                val resumedBytes = state.resumedBytes[model.id] ?: 0L
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -149,7 +161,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "${model.sizeLabel} • ${model.speedNote}",
+                                    text = "${model.sizeLabel} (تقريبي) • ${model.speedNote}",
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -167,7 +179,7 @@ fun SettingsScreen(
                                     onClick = { onDownloadModel(model) },
                                     enabled = !isDownloading
                                 ) {
-                                    Text(if (isDownloading) "جارٍ التحميل…" else "تحميل")
+                                    Text(if (isDownloading) "جارٍ التحميل…" else if (resumedBytes > 0) "استكمال التحميل" else "تحميل")
                                 }
                             } else if (!selected) {
                                 OutlinedButton(onClick = { onDeleteModel(model) }) {
@@ -179,6 +191,13 @@ fun SettingsScreen(
                                 CircularProgressIndicator()
                             }
                         }
+                        if (!downloaded && resumedBytes > 0 && !isDownloading) {
+                            Text(
+                                text = "تم الاحتفاظ بـ ${resumedBytes / 1024 / 1024} ميجا من أصل ${model.sizeLabel} تقريباً — سيتم تحميل الجزء المتبقي فقط.",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (isDownloading && state.downloadState is DownloadState.Downloading) {
                             val ds = state.downloadState
                             val progress = if (ds.totalBytes > 0) {
@@ -189,9 +208,33 @@ fun SettingsScreen(
                                 progress = { progress },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "${ds.downloadedBytes / 1024 / 1024} / ${ds.totalBytes / 1024 / 1024} ميجا",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                // C-047 — cancel is a pause, not a delete:
+                                // the .part is kept for resume. Labelled
+                                // "إيقاف مؤقت" so it is never confused
+                                // with حذف (which removes everything).
+                                TextButton(onClick = onCancelDownload) {
+                                    Text("إيقاف مؤقت")
+                                }
+                            }
+                        }
+                        // C-047 — the Cancelled state is shown until the
+                        // user resumes. Bound with as? so no smart-cast
+                        // assumptions are needed on state.downloadState.
+                        val cancelled = state.downloadState as? DownloadState.Cancelled
+                        if (cancelled != null && cancelled.modelId == model.id && !isDownloading) {
                             Text(
-                                text = "${ds.downloadedBytes / 1024 / 1024} / ${ds.totalBytes / 1024 / 1024} ميجا",
-                                fontSize = 12.sp,
+                                text = "تم إيقاف التحميل مؤقتاً — تم الاحتفاظ بـ ${cancelled.downloadedBytes / 1024 / 1024} / ${cancelled.totalBytes / 1024 / 1024} ميجا. اضغط «استكمال التحميل» للمتابعة.",
+                                fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

@@ -19,6 +19,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,16 +29,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * First-run screen: no model is on the device yet. The user picks one
- * model and downloads it once (Wi-Fi recommended). No terminal, no VPN,
- * no manual setup — just one tap.
+ * First-run screen: the user picks HOW to use Musa before any model is
+ * on the device. C-047 (Round 7, final): Cloud Gemini and the local
+ * model are two equally clear choices at the TOP of the screen — the
+ * beginner must not scroll past a 347 MB download list before learning
+ * there is a no-download way in. The on-device model is optional, not
+ * the gate to the whole app.
  */
 @Composable
 fun DownloadScreen(
     models: List<ModelInfo>,
+    downloadedIds: Set<String>,
     downloadState: DownloadState,
     downloadingModelId: String?,
+    resumedBytes: Map<String, Long>,
     onDownload: (ModelInfo) -> Unit,
+    onCancelDownload: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Column(
@@ -54,24 +61,49 @@ fun DownloadScreen(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "مساعد ذكي يعمل بالكامل على هاتفك — بدون إنترنت، بدون حساب، وبدون اشتراك.\n\nاختر نموذجاً وحمّله مرة واحدة، وبعدها يشتغل كل شيء على الجهاز نفسه.",
+            text = "مرحباً بك في Musa AI. اختر طريقة استخدام موسى:\n\n1. Gemini السحابي — ابدأ المحادثة بدون تحميل نموذج. تحتاج اتصال بالإنترنت ومفتاح Gemini API.\n\n2. نموذج محلي على هاتفك — حمّل النموذج مرة واحدة واستخدمه على جهازك بدون الحاجة للإنترنت أثناء التشغيل.\n\nتقدر تبدأ بالسحابة، وتحمّل نموذجاً محلياً في أي وقت لاحقاً.",
             fontSize = 16.sp,
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(20.dp))
+        // Choice 1 — cloud, FIRST and equal to the local choice.
+        CloudChoiceCard(onOpenSettings = onOpenSettings)
+        Spacer(modifier = Modifier.height(20.dp))
+        // Choice 2 — local model.
         Text(
-            text = "اختر النموذج:",
+            text = "استخدم نموذجاً على هاتفك",
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "حمّل النموذج مرة واحدة، وبعدها تقدر تستخدمه محلياً بدون اتصال بالإنترنت.",
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "حجم التحميل كبير — يُفضّل استخدام الواي فاي لتوفير باقة الموبايل. الأحجام تقريبية وقد تختلف حسب إصدار الملف.",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(12.dp))
         for (model in models) {
             ModelCard(
                 model = model,
+                downloaded = downloadedIds.contains(model.id),
+                resumedBytes = resumedBytes[model.id] ?: 0L,
                 isDownloading = downloadingModelId == model.id,
-                downloadState = if (downloadingModelId == model.id) downloadState else DownloadState.Idle,
-                onDownload = { onDownload(model) }
+                // The Cancelled state carries its model id, so the card
+                // still sees it after downloadingModelId is cleared.
+                downloadState = when {
+                    downloadingModelId == model.id -> downloadState
+                    downloadState is DownloadState.Cancelled && downloadState.modelId == model.id -> downloadState
+                    else -> DownloadState.Idle
+                },
+                onDownload = { onDownload(model) },
+                onCancelDownload = onCancelDownload
             )
             Spacer(modifier = Modifier.height(12.dp))
         }
@@ -92,19 +124,58 @@ fun DownloadScreen(
         }
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "نصيحة: حمّل النموذج على الواي فاي. النموذج الافتراضي حجمه 328 ميجا فقط.",
+            text = "لو التحميل وقف بسبب ضعف الإنترنت، مش لازم تبدأ من الأول. اضغط «إعادة المحاولة» وموسى هيكمل تحميل الجزء المتبقي، طالما الملف المؤقت لسه موجود. لو قفلت التطبيق أثناء التحميل، التحميل يتوقف لكن الجزء المحمّل بيتحفظ وتقدر تستكمله لما ترجع.",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
 
+/**
+ * Choice 1 — start chatting on Cloud Gemini with no download. The free
+ * limits wording is deliberately hedged: free availability is subject
+ * to the provider's current terms, never promised as unconditional.
+ */
+@Composable
+private fun CloudChoiceCard(onOpenSettings: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "ابدأ المحادثة بدون تحميل — الأسرع للبدء",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "استخدم Gemini السحابي بمفتاح API. يحتاج اتصال بالإنترنت، وقد يستهلك بيانات حسب الاستخدام. قد تتوفر حدود استخدام مجانية، وقد تختلف حسب الخدمة وإعدادات حسابك.",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onOpenSettings,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("تفعيل Gemini والبدء")
+            }
+        }
+    }
+}
+
 @Composable
 fun ModelCard(
     model: ModelInfo,
+    downloaded: Boolean,
+    resumedBytes: Long,
     isDownloading: Boolean,
     downloadState: DownloadState,
-    onDownload: () -> Unit
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -121,16 +192,25 @@ fun ModelCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${model.sizeLabel} • ${model.speedNote}",
+                        text = "${model.sizeLabel} (تقريبي) • ${model.speedNote}",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (downloaded) {
+                        Text(
+                            text = "محمّل على الجهاز ✓",
+                            fontSize = 13.sp,
+                            color = MusaOnDeviceGreen
+                        )
+                    }
                 }
                 if (isDownloading) {
                     CircularProgressIndicator()
-                } else {
+                } else if (!downloaded) {
                     Button(onClick = onDownload) {
-                        Text("تحميل")
+                        // Resume shows what it is: the kept part is not
+                        // downloaded again, only the remainder.
+                        Text(if (resumedBytes > 0) "استكمال التحميل" else "تحميل")
                     }
                 }
             }
@@ -144,6 +224,14 @@ fun ModelCard(
                     color = Color(0xFF92400E)
                 )
             }
+            if (!downloaded && resumedBytes > 0 && !isDownloading) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "تم الاحتفاظ بـ ${resumedBytes / 1024 / 1024} ميجا من أصل ${model.sizeLabel} تقريباً — سيتم تحميل الجزء المتبقي فقط.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             if (isDownloading && downloadState is DownloadState.Downloading) {
                 Spacer(modifier = Modifier.height(10.dp))
                 val progress = if (downloadState.totalBytes > 0) {
@@ -154,9 +242,31 @@ fun ModelCard(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "${downloadState.downloadedBytes / 1024 / 1024} / ${downloadState.totalBytes / 1024 / 1024} ميجا",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    // Cancel keeps the .part (pause-like): the user can
+                    // resume later. It is NOT delete (delete lives in
+                    // Settings and removes file + .part + verified size).
+                    // Labelled "إيقاف مؤقت", not "إلغاء": cancelling
+                    // keeps the kept part; only حذف removes anything.
+                    TextButton(onClick = onCancelDownload) {
+                        Text("إيقاف مؤقت")
+                    }
+                }
+            }
+            if (downloadState is DownloadState.Cancelled && !isDownloading) {
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "${downloadState.downloadedBytes / 1024 / 1024} / ${downloadState.totalBytes / 1024 / 1024} ميجا",
-                    fontSize = 12.sp,
+                    text = "تم إيقاف التحميل مؤقتاً — تم الاحتفاظ بـ ${downloadState.downloadedBytes / 1024 / 1024} / ${downloadState.totalBytes / 1024 / 1024} ميجا. اضغط «استكمال التحميل» للمتابعة.",
+                    fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
