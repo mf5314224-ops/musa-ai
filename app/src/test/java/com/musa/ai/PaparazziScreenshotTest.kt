@@ -106,9 +106,12 @@ class PaparazziScreenshotTest {
         themed {
             DownloadScreen(
                 models = ModelCatalog.ALL,
+                downloadedIds = emptySet(),
                 downloadState = DownloadState.Idle,
                 downloadingModelId = null,
+                resumedBytes = emptyMap(),
                 onDownload = {},
+                onCancelDownload = {},
                 onOpenSettings = {}
             )
         }
@@ -119,12 +122,15 @@ class PaparazziScreenshotTest {
         themed {
             DownloadScreen(
                 models = ModelCatalog.ALL,
+                downloadedIds = emptySet(),
                 downloadState = DownloadState.Downloading(
                     downloadedBytes = 120L * 1024 * 1024,
                     totalBytes = 328L * 1024 * 1024
                 ),
                 downloadingModelId = ModelCatalog.QWEN_06B.id,
+                resumedBytes = emptyMap(),
                 onDownload = {},
+                onCancelDownload = {},
                 onOpenSettings = {}
             )
         }
