@@ -868,7 +868,7 @@ class MetricsMathTest {
 
     @Test
     fun mean_averageOfKnownValues() {
-        assertEquals(55.0, mean(values), 0.001)
+        assertEquals(55.0, mean(values)!!, 0.001)
         assertNull(mean(emptyList()))
     }
 

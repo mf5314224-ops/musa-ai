@@ -3,6 +3,7 @@ package com.musa.ai
 import android.content.Context
 import android.database.Cursor
 import androidx.room.Room
+import androidx.room.migration.AutoMigrationSpec
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -124,9 +125,14 @@ import org.robolectric.annotation.Config
 class MigrationTest {
 
     @get:Rule
+    // CI #130: Room 2.8.5's MigrationTestHelper has no 3-arg
+    // (instrumentation, databaseClass, openFactory) constructor — the
+    // databaseClass form requires a specs list as 3rd argument. The app
+    // has no auto-migrations, so the list is empty.
     val helper = MigrationTestHelper(
         InstrumentationRegistry.getInstrumentation(),
         MusaDatabase::class.java,
+        emptyList<AutoMigrationSpec>(),
         FrameworkSQLiteOpenHelperFactory()
     )
 
