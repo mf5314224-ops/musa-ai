@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
+    <!-- C-013 — Shizuku API permission (see ShizukuShell.kt integration steps). -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API" />
+
     <application
         android:name=".MusaApplication"
         android:allowBackup="true"
@@ -39,6 +42,16 @@
             android:exported="true"
             android:process=":probe"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- C-013 — Shizuku provider (pinned 13.1.5, VERSION_PINS.md §b):
+             the Shizuku API binds through this provider. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 
 </manifest>
