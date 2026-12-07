@@ -1,8 +1,6 @@
 package com.musa.ai
 
 import android.content.Context
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -15,8 +13,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import java.io.BufferedReader
 import java.io.File
-import java.net.InetSocketAddress
+import java.io.IOException
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -24,6 +29,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * A local HTTP server plays the role of Hugging Face: it serves a fixed
  * byte array and honors Range requests (unless a test flag says otherwise).
  * Robolectric supplies the Context (filesDir + SharedPreferences).
+ *
+ * The fake server is a minimal java.net.ServerSocket implementation: it
+ * accepts connections on an ephemeral localhost port, parses the request
+ * line + Range header, and writes a raw HTTP/1.1 status line, the
+ * Content-Range / Content-Length headers and the body bytes — including
+ * partial-content 206, full 200 and 416 responses. ServerSocket needs no
+ * extra module (the JDK built-in HTTP server is NOT on the
+ * unit-test compile path, so it cannot be used here).
  *
  * Coverage (12 tests): resume from an existing .part; a server that
  * ignores Range (200 to a Range request) restarts clean; stall-then-resume;
@@ -39,8 +52,15 @@ import java.util.concurrent.atomic.AtomicInteger
 class ModelManagerResumeTest {
 
     private lateinit var context: Context
-    private lateinit var server: HttpServer
+    private lateinit var serverSocket: ServerSocket
+    private lateinit var serverThread: Thread
     private lateinit var model: ModelInfo
+
+    /** Stops the accept loop; set false in tearDown. */
+    @Volatile private var serverRunning = false
+    /** Sockets currently being served, so tearDown can close them all. */
+    private val openSockets: MutableSet<Socket> =
+        Collections.synchronizedSet(mutableSetOf())
 
     private val payload = ByteArray(64 * 1024) { (it % 251).toByte() }
 
@@ -71,11 +91,13 @@ class ModelManagerResumeTest {
         force416 = false
         fail416FirstRequest = false
         requestCount.set(0)
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/model") { exchange -> handleModel(exchange) }
-        server.executor = null
-        server.start()
-        val port = server.address.port
+        serverRunning = true
+        serverSocket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        serverThread = Thread(::acceptLoop, "fake-http-server").apply {
+            isDaemon = true
+            start()
+        }
+        val port = serverSocket.localPort
         model = ModelInfo(
             id = "test-resume",
             displayName = "Test",
@@ -92,21 +114,70 @@ class ModelManagerResumeTest {
 
     @After
     fun tearDown() {
-        server.stop(0)
+        // Stop accepting, close the listening socket (unblocks accept()),
+        // close any connection still being served, then wait briefly for
+        // the accept thread to exit. All server threads are daemons, so
+        // even a stuck one cannot hang the test suite.
+        serverRunning = false
+        try { serverSocket.close() } catch (_: IOException) { }
+        synchronized(openSockets) {
+            openSockets.toList().forEach { socket ->
+                try { socket.close() } catch (_: IOException) { }
+            }
+        }
+        serverThread.join(2_000)
         ModelManager.deleteModel(context, model)
     }
 
-    private fun handleModel(exchange: HttpExchange) {
+    /** Accept loop: one daemon thread per connection, so a slow client
+     *  can never block the next request. */
+    private fun acceptLoop() {
+        while (serverRunning) {
+            try {
+                val socket = serverSocket.accept()
+                Thread({ handleConnection(socket) }, "fake-http-conn").apply {
+                    isDaemon = true
+                    start()
+                }
+            } catch (_: IOException) {
+                // Listening socket closed during shutdown: exit the loop.
+                break
+            }
+        }
+    }
+
+    /** Serve one HTTP request on [socket]: read the request line + headers,
+     *  decide the response exactly as the previous handler did, and
+     *  write a raw HTTP/1.1 response (status line, headers, body). */
+    private fun handleConnection(socket: Socket) {
+        openSockets.add(socket)
         try {
+            socket.soTimeout = 10_000
+            val reader = BufferedReader(
+                InputStreamReader(socket.getInputStream(), Charsets.US_ASCII)
+            )
+            // Request line, e.g. "GET /model HTTP/1.1" — the path is
+            // always /model; then headers until the blank line.
+            var range: String? = null
+            reader.readLine()
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+                if (line.startsWith("Range:", ignoreCase = true)) {
+                    range = line.substringAfter(":").trim()
+                }
+            }
             requestCount.incrementAndGet()
+            val out: OutputStream = socket.getOutputStream()
             // 416 paths first: unsatisfied range.
             if (force416 || (fail416FirstRequest && requestCount.get() == 1)) {
-                exchange.responseHeaders.set("Content-Range", "bytes */${payload.size}")
-                exchange.sendResponseHeaders(416, -1)
-                exchange.close()
+                writeHeaders(
+                    out,
+                    "HTTP/1.1 416 Range Not Satisfiable",
+                    listOf("Content-Range" to "bytes */${payload.size}", "Content-Length" to "0")
+                )
                 return
             }
-            val range = exchange.requestHeaders.getFirst("Range")
             var start = 0
             var status = 200
             if (!ignoreRange && range != null && range.startsWith("bytes=")) {
@@ -115,24 +186,22 @@ class ModelManagerResumeTest {
                     start = parsed.toInt()
                     status = 206
                 } else if (parsed != null) {
-                    exchange.responseHeaders.set("Content-Range", "bytes */${payload.size}")
-                    exchange.sendResponseHeaders(416, -1)
-                    exchange.close()
+                    writeHeaders(
+                        out,
+                        "HTTP/1.1 416 Range Not Satisfiable",
+                        listOf("Content-Range" to "bytes */${payload.size}", "Content-Length" to "0")
+                    )
                     return
                 }
             }
+            val headers = mutableListOf<Pair<String, String>>()
             if (status == 206) {
-                when {
-                    wrongRangeStart -> exchange.responseHeaders.set(
-                        "Content-Range", "bytes 0-${payload.size - 1}/${payload.size}"
-                    )
-                    malformedContentRange -> exchange.responseHeaders.set(
-                        "Content-Range", "not-a-range"
-                    )
-                    else -> exchange.responseHeaders.set(
-                        "Content-Range", "bytes $start-${payload.size - 1}/${payload.size}"
-                    )
+                val contentRange = when {
+                    wrongRangeStart -> "bytes 0-${payload.size - 1}/${payload.size}"
+                    malformedContentRange -> "not-a-range"
+                    else -> "bytes $start-${payload.size - 1}/${payload.size}"
                 }
+                headers += "Content-Range" to contentRange
             }
             val remaining = payload.size - start
             // Fail only the FIRST request by default (simulates one stall);
@@ -147,15 +216,37 @@ class ModelManagerResumeTest {
             // Declare the FULL remaining length but send fewer bytes when
             // simulating a drop: the client must see EOF before the declared
             // length (a real truncation), not a short-but-complete response.
-            exchange.sendResponseHeaders(status, remaining.toLong())
-            exchange.responseBody.use { it.write(payload, start, toSend) }
-            // Closing the body after fewer bytes than declared simulates a
+            headers += "Content-Length" to remaining.toString()
+            val statusLine = if (status == 206) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
+            writeHeaders(out, statusLine, headers)
+            if (toSend > 0) out.write(payload, start, toSend)
+            out.flush()
+            // Closing the socket after fewer bytes than declared simulates a
             // stall/drop: the client sees EOF before the declared length.
         } catch (e: Exception) {
             // The client disconnecting mid-write (the drop simulation) is
             // expected: swallow it so the test server never fails a test.
-            try { exchange.close() } catch (_: Exception) { }
+        } finally {
+            openSockets.remove(socket)
+            try { socket.close() } catch (_: IOException) { }
         }
+    }
+
+    /** Writes "HTTP/1.1 <status>\r\n" + the given headers +
+     *  "Connection: close\r\n\r\n". The body (if any) is written by the
+     *  caller right after this returns. */
+    private fun writeHeaders(
+        out: OutputStream,
+        statusLine: String,
+        headers: List<Pair<String, String>>
+    ) {
+        val head = StringBuilder(statusLine).append("\r\n")
+        for ((name, value) in headers) {
+            head.append(name).append(": ").append(value).append("\r\n")
+        }
+        head.append("Connection: close\r\n\r\n")
+        out.write(head.toString().toByteArray(Charsets.US_ASCII))
+        out.flush()
     }
 
     private fun partFile(): File = ModelManager.partFile(context, model)
