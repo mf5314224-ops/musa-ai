@@ -24,7 +24,31 @@ android {
         }
     }
 
+    // Round 7 (2026-12-07): ONE permanent debug signing key for every
+    // CI build. Before this, each GitHub runner generated its own
+    // debug keystore, so every build had a different signature and
+    // Android refused to install it over the previous build
+    // ("App not installed" — INSTALL_FAILED_UPDATE_INCOMPATIBLE).
+    // The keystore file lives in the repo (app/musa-debug.keystore);
+    // this is a DEBUG key only, never a release key, and its password
+    // is committed on purpose so CI can sign every build identically.
+    // Consequence: build 134 still needs ONE uninstall of build 133
+    // (signed with the old throwaway key); from build 134 on, updates
+    // install normally over the previous build.
+    signingConfigs {
+        create("debug") {
+            storeFile = file("musa-debug.keystore")
+            storePassword = "musa-debug-2026"
+            keyAlias = "musa-debug"
+            keyPassword = "musa-debug-2026"
+            storeType = "PKCS12"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
