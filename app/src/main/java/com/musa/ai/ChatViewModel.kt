@@ -17,6 +17,11 @@ import com.musa.ai.agent.Reflector
 import com.musa.ai.agent.ScreenState
 import com.musa.ai.agent.Subgoal
 import com.musa.ai.agent.TurnIntent
+import com.musa.ai.cloud.CloudCallOutcome
+import com.musa.ai.cloud.CloudError
+import com.musa.ai.cloud.CloudModelClient
+import com.musa.ai.cloud.CloudModels
+import com.musa.ai.cloud.GeminiCloudModelClient
 import com.musa.ai.data.AgentLedger
 import com.musa.ai.data.ChatHistoryStore
 import com.musa.ai.memory.ChecklistUiItem
@@ -31,6 +36,8 @@ import com.musa.ai.memory.isCorrectionMessage
 import com.musa.ai.memory.parseAgentAction
 import com.musa.ai.metrics.BenchmarkResult
 import com.musa.ai.metrics.BenchmarkTasks
+import com.musa.ai.metrics.CloudLatencyLog
+import com.musa.ai.metrics.GenerationTrace
 import com.musa.ai.metrics.GenerationTraceLog
 import com.musa.ai.metrics.MetricsSnapshot
 import com.musa.ai.metrics.MetricsStore
@@ -38,6 +45,7 @@ import com.musa.ai.metrics.TurnTrace
 import com.musa.ai.privacy.PiiRedactor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,7 +76,18 @@ data class ChatMessage(
      * "…" only when `isStreaming && !hasVisibleContent`; once content has
      * been shown, an empty parser update must never blank the cell again.
      */
-    val hasVisibleContent: Boolean = false
+    val hasVisibleContent: Boolean = false,
+    /**
+     * C-038 — the model is currently in its thinking phase (or a
+     * later chunk still carries thought). Set from
+     * GenerationUpdate.ThinkingActive, which the engine drives
+     * from the thought channel / thinking phase — not from a
+     * fixed opening text. The UI shows the "still thinking"
+     * indicator only while this is true AND the message is
+     * streaming; it clears on every terminal state. Never
+     * carries thought text.
+     */
+    val isThinking: Boolean = false
 )
 
 enum class EngineState { NOT_LOADED, LOADING, READY, ERROR }
@@ -93,6 +112,13 @@ data class ChatUiState(
     val thinkingEnabled: Boolean = false,
     val cloudEnabled: Boolean = false,
     val geminiKey: String = "",
+    /**
+     * C-033 — the cloud model used when cloud chat runs. This is
+     * SEPARATE from [selectedModel] (the on-device model): picking a
+     * cloud model never replaces the local model, and the local model
+     * stays selected if cloud chat cannot run (e.g. no key).
+     */
+    val selectedCloudModelId: String = CloudModels.DEFAULT_ID,
     val hfToken: String = "",
     val showSettings: Boolean = false,
     // Phase 2.1 — three-tier memory + macros.
@@ -108,6 +134,15 @@ data class ChatUiState(
     val metricsSnapshot: MetricsSnapshot? = null,
     val benchmarkResults: List<BenchmarkResult> = emptyList(),
     val benchmarkRunning: Boolean = false,
+    /**
+     * C-038 — the latest generation traces (max 10, in-memory
+     * only) for the Proof dashboard's advanced performance
+     * section: thinking time / thought chars / retry trail /
+     * cloud wait per turn. Refreshed when the dashboard opens.
+     * This is where the thinking-metrics line lives now — it is
+     * NEVER appended to a user-facing chat bubble anymore.
+     */
+    val recentTraces: List<GenerationTrace> = emptyList(),
     // Fix 4 — dark-mode preference (SYSTEM default: follow the system).
     val darkMode: DarkModePreference = DarkModePreference.SYSTEM
 )
@@ -151,6 +186,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var nextId = 1L
 
     /**
+     * C-038 (C-033 follow-up) — the in-flight generation jobs.
+     * [cloudJob] is the current cloud call, [generationJob] the
+     * current on-device streaming launch. Both are cancelled by
+     * [newChat] (leaving the conversation) so a request never
+     * keeps running — or writes its answer into a conversation
+     * the user already left. Cancelling [cloudJob] cancels the
+     * OkHttp/HttpURLConnection call through the client's
+     * CancellationException path (never swallowed, never
+     * retried after cancel). The ViewModel's own clearing
+     * cancels viewModelScope, which cancels both jobs too.
+     */
+    private var cloudJob: Job? = null
+    private var generationJob: Job? = null
+
+    /**
      * Fix 1 (Correction D) — the ACTIVE conversation id. Every
      * conversation gets its own UUID; newChat() mints a new one and
      * LEAVES the old messages in Room (never deleted). On launch the
@@ -186,6 +236,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             thinkingEnabled = prefs.getBoolean("thinking", false),
             cloudEnabled = prefs.getBoolean("cloud_enabled", false),
             geminiKey = prefs.getString("gemini_key", "") ?: "",
+            // C-033 — a stored id outside the registry (e.g. the
+            // voice-only Live model, or a typo) falls back to the default.
+            selectedCloudModelId = prefs.getString("selected_cloud_model", CloudModels.DEFAULT_ID)
+                ?.takeIf { CloudModels.isTextChatModel(it) } ?: CloudModels.DEFAULT_ID,
             hfToken = prefs.getString("hf_token", "") ?: "",
             darkMode = runCatching {
                 DarkModePreference.valueOf(
@@ -325,7 +379,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val snapshot = metricsStore.collectSnapshot()
-                _ui.update { it.copy(metricsSnapshot = snapshot) }
+                _ui.update {
+                    it.copy(
+                        metricsSnapshot = snapshot,
+                        // C-038 — advanced performance section input
+                        // (in-memory traces only, latest 10).
+                        recentTraces = GenerationTraceLog.snapshot().takeLast(10)
+                    )
+                }
             } catch (e: Exception) {
                 // Metrics are best-effort: a failure must never break chat.
             }
@@ -404,7 +465,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectModel(model: ModelInfo) {
         prefs.edit().putString("selected_model", model.id).apply()
-        repository.unload()
+        // C-038 — repository.unload() is suspend + mutex-guarded
+        // now: it waits for a running generation instead of
+        // racing native prefill, so it runs in a launched job
+        // and the state update below no longer waits for it.
+        viewModelScope.launch { repository.unload() }
         _ui.update {
             it.copy(
                 selectedModel = model,
@@ -416,19 +481,52 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBackend(backend: BackendChoice) {
         prefs.edit().putString("backend", backend.name).apply()
-        repository.unload()
+        viewModelScope.launch { repository.unload() }
         _ui.update { it.copy(backend = backend, engineState = EngineState.NOT_LOADED) }
     }
 
     fun setThinking(enabled: Boolean) {
         prefs.edit().putBoolean("thinking", enabled).apply()
-        repository.newSession()
+        // C-038 — suspend + mutex-guarded (see selectModel).
+        viewModelScope.launch { repository.newSession() }
         _ui.update { it.copy(thinkingEnabled = enabled) }
     }
 
     fun setCloud(enabled: Boolean, key: String) {
         prefs.edit().putBoolean("cloud_enabled", enabled).putString("gemini_key", key).apply()
         _ui.update { it.copy(cloudEnabled = enabled, geminiKey = key) }
+    }
+
+    /**
+     * C-033 — the cloud transport (a plain property, NOT a constructor
+     * parameter: AndroidViewModelFactory only knows the (Application)
+     * constructor, so an extra constructor parameter would break
+     * instantiation). The client itself is fully unit-tested in
+     * isolation with an injected fake transport.
+     */
+    private val cloudClient: CloudModelClient = GeminiCloudModelClient()
+
+    /**
+     * C-033 — pick a cloud text-chat model (from the model picker).
+     * - Unknown ids and the voice-only Live model are ignored outright:
+     *   they can never become the selected cloud model.
+     * - The choice is persisted and never touches [ChatUiState.selectedModel]:
+     *   the local model stays selected.
+     * - Picking a cloud model is an explicit activation ONLY when a key
+     *   is already stored (the picker shows cloud models only then).
+     *   With no key, cloud stays off: [send] reports the missing key
+     *   instead of silently answering on-device.
+     */
+    fun selectCloudModel(modelId: String) {
+        if (!CloudModels.isTextChatModel(modelId)) return
+        prefs.edit().putString("selected_cloud_model", modelId).apply()
+        val hasKey = _ui.value.geminiKey.isNotBlank()
+        _ui.update {
+            it.copy(
+                selectedCloudModelId = modelId,
+                cloudEnabled = if (hasKey) true else it.cloudEnabled
+            )
+        }
     }
 
     fun setHfToken(token: String) {
@@ -438,7 +536,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteModel(model: ModelInfo) {
         val ctx = getApplication<Application>()
-        if (_ui.value.selectedModel.id == model.id) repository.unload()
+        if (_ui.value.selectedModel.id == model.id) viewModelScope.launch { repository.unload() }
         ModelManager.deleteModel(ctx, model)
         refreshDownloaded()
         _ui.update { it.copy(engineState = EngineState.NOT_LOADED) }
@@ -452,8 +550,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Room's MAX(id) at launch).
      */
     fun newChat() {
+        // C-038 (C-033 follow-up) — leaving the conversation
+        // cancels any in-flight request first: a cloud call or an
+        // on-device stream must never complete into a conversation
+        // the user already left. The new session itself is
+        // mutex-guarded and waits for the cancelled generation to
+        // release the lock.
+        cloudJob?.cancel()
+        generationJob?.cancel()
         currentConversationId = UUID.randomUUID().toString()
-        repository.newSession()
+        viewModelScope.launch { repository.newSession() }
         _ui.update { it.copy(messages = emptyList()) }
     }
 
@@ -501,6 +607,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val userMsg = ChatMessage(id = nextId++, role = Role.USER, text = prompt)
         _ui.update { it.copy(messages = it.messages + userMsg, input = "", isGenerating = true) }
         // Fix 9 — one diagnostic trace per turn (in-memory only).
+        // C-033 note: modelId is the LOCALLY selected model (TurnTrace
+        // .modelId is a val set here). For a cloud turn the model that
+        // actually answers is recorded separately in
+        // trace.cloudModelId by sendViaCloud — read that, not modelId,
+        // when route == "CLOUD".
         val trace = TurnTrace(
             requestId = UUID.randomUUID().toString(),
             conversationId = currentConversationId,
@@ -516,7 +627,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     userMsg.id,
                     currentConversationId,
                     prompt,
-                    if (state.cloudEnabled && state.geminiKey.isNotBlank()) "CLOUD" else "ON_DEVICE"
+                    if (state.cloudEnabled) "CLOUD" else "ON_DEVICE"
                 )
             } catch (e: Exception) {
                 // Persistence is best-effort: a DB failure must never block the reply.
@@ -561,7 +672,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             trace.plannerOutput = "IntentRouter: $intent"
             when (intent) {
                 TurnIntent.CHAT -> {
-                    if (state.cloudEnabled && state.geminiKey.isNotBlank()) {
+                    // C-033 — cloudEnabled alone decides the cloud path.
+                    // A missing key is NOT a silent fallback to the local
+                    // model: sendViaCloud shows the missing-key notice and
+                    // the local selection stays untouched.
+                    if (state.cloudEnabled) {
                         sendViaCloud(prompt, tipsNote, trace)
                     } else {
                         sendOnDevice(prompt, tipsNote, trace)
@@ -755,7 +870,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val runner = AgentRunner(
             operator = Operator(
                 navigator = { route -> navigateTo(route) },
-                modelReply = { prompt -> generateFullText(prompt, agentThinking) }
+                modelReply = { prompt -> generateFullText(prompt, agentThinking, trace) }
             ),
             ledger = ledger,
             currentScreenState = { currentScreenState() },
@@ -911,11 +1026,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * [thinking] is the agent path's requested flag (multi-step → ON);
      * [shouldUseThinking] still applies the per-turn rules (capable
      * model, no Thinking for short direct questions).
+     *
+     * C-034 — ThinkingOverflow retry, mirroring the chat path
+     * (runOnDeviceAttempts): when the attempt throws
+     * ThinkingOverflowException (thinking budget / wall-clock /
+     * silence watchdog tripped), the conversation is closed and
+     * rebuilt (repository.newSession(), exactly as the chat path
+     * does before its retry) and the generation is retried ONCE with
+     * Thinking OFF. The 2048-char emergency brake (THINKING_CHAR_CAP)
+     * is unchanged. The retry is recorded in the trace (thinkingWas,
+     * attempt, retryReason) and in logcat; the Reply text itself is
+     * machine-consumed by the agent runner, so no thinking line is
+     * appended to it here (the chat path appends its measured line
+     * to the user-facing bubble instead).
      */
-    private suspend fun generateFullText(prompt: String, thinking: Boolean): Result<String> {
+    private suspend fun generateFullText(
+        prompt: String,
+        thinking: Boolean,
+        trace: TurnTrace? = null
+    ): Result<String> {
         val state = _ui.value
         val model = state.selectedModel
-        val useThinking = shouldUseThinking(prompt, thinking, model)
+        var useThinking = shouldUseThinking(prompt, thinking, model)
+        // C-034 — the FIRST attempt's thinking flag for the trace.
+        trace?.thinkingWas = useThinking
         val ctx = getApplication<Application>()
         if (!repository.isLoaded(model.id)) {
             if (!ModelManager.isDownloaded(ctx, model)) {
@@ -930,43 +1064,75 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-        var fullText = ""
-        return try {
-            // Correction B(2): the agent loop's Reply action uses the
-            // AGENT conversation (agent prompt + tools); direct chat uses
-            // CHAT (chat prompt, no tools).
-            repository.generateFlow(model, prompt, useThinking, ConversationMode.AGENT).collect { update ->
-                if (update is GenerationUpdate.Token) fullText = update.fullText
-                // P0 fix (build61) — Done carries the final text; ignoring
-                // it meant a flow that completed with zero Token updates
-                // returned a successful EMPTY reply, which the agent path
-                // then persisted as a bare-empty completed row.
-                // Re-audit guard (same as streamOnDeviceOnce): never let a
-                // blank Done flush blank a good answer from the Tokens.
-                if (update is GenerationUpdate.Done) {
-                    if (update.finalText.isNotBlank()) fullText = update.finalText
+        var attempt = 0
+        while (attempt < 2) {
+            var fullText = ""
+            var lastStats: GenStats? = null
+            try {
+                // Correction B(2): the agent loop's Reply action uses the
+                // AGENT conversation (agent prompt + tools); direct chat uses
+                // CHAT (chat prompt, no tools).
+                repository.generateFlow(model, prompt, useThinking, ConversationMode.AGENT).collect { update ->
+                    if (update is GenerationUpdate.Token) fullText = update.fullText
+                    // P0 fix (build61) — Done carries the final text; ignoring
+                    // it meant a flow that completed with zero Token updates
+                    // returned a successful EMPTY reply, which the agent path
+                    // then persisted as a bare-empty completed row.
+                    // Re-audit guard (same as streamOnDeviceOnce): never let a
+                    // blank Done flush blank a good answer from the Tokens.
+                    if (update is GenerationUpdate.Done) {
+                        lastStats = update.stats
+                        if (update.finalText.isNotBlank()) fullText = update.finalText
+                    }
                 }
+                // Fix C — tool-call counter (re-audit): how many times the
+                // library actually executed one of MusaTools' functions during
+                // this generation. Read after the collect returns; also read
+                // in the catch below, so a failed generation keeps its count.
+                agentToolCallsTotal += MusaTools.toolCallCount
+                // C-034 — counted thought for the trace (last attempt wins).
+                trace?.thoughtChars = lastStats?.thoughtChars
+                // C-038 — thinking-phase duration (same source).
+                trace?.thinkingMs = lastStats?.thinkingMs
+                trace?.retryAttempt = attempt
+                // P0 fix — a generation with no visible output is a FAILURE,
+                // never a successful empty string.
+                if (fullText.isBlank()) {
+                    return Result.failure(IllegalStateException("Empty generation (no visible output)"))
+                } else {
+                    return Result.success(fullText)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ThinkingOverflowException) {
+                // Fix C — keep the tool-call count even for a failed generation.
+                agentToolCallsTotal += MusaTools.toolCallCount
+                trace?.thoughtChars = lastStats?.thoughtChars
+                if (useThinking && attempt == 0) {
+                    Log.w(
+                        "MusaChat",
+                        "Agent ThinkingOverflow: thinkingWas=$useThinking attempt=$attempt " +
+                            "retrying once with Thinking OFF"
+                    )
+                    trace?.retryAttempt = attempt
+                    trace?.retryReason = "THINKING_OVERFLOW"
+                    repository.newSession()
+                    useThinking = false
+                    attempt++
+                    continue
+                }
+                trace?.retryAttempt = attempt
+                return Result.failure(e)
+            } catch (e: Throwable) {
+                // P0 fix — surface native Errors as failures, never as empty success.
+                // Fix C — keep the tool-call count even for a failed generation.
+                agentToolCallsTotal += MusaTools.toolCallCount
+                trace?.thoughtChars = lastStats?.thoughtChars
+                trace?.retryAttempt = attempt
+                return Result.failure(e)
             }
-            // Fix C — tool-call counter (re-audit): how many times the
-            // library actually executed one of MusaTools' functions during
-            // this generation. Read after the collect returns; also read
-            // in the catch below, so a failed generation keeps its count.
-            agentToolCallsTotal += MusaTools.toolCallCount
-            // P0 fix — a generation with no visible output is a FAILURE,
-            // never a successful empty string.
-            if (fullText.isBlank()) {
-                Result.failure(IllegalStateException("Empty generation (no visible output)"))
-            } else {
-                Result.success(fullText)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            // P0 fix — surface native Errors as failures, never as empty success.
-            // Fix C — keep the tool-call count even for a failed generation.
-            agentToolCallsTotal += MusaTools.toolCallCount
-            Result.failure(e)
         }
+        return Result.failure(IllegalStateException("Agent generation failed after Thinking retry."))
     }
 
     /**
@@ -995,12 +1161,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 .associate { it.key to it.value }
         val safeHistory = historyRedactions.map { (role, redaction) -> role to redaction.text }
 
+        val modelId = state.selectedCloudModelId
         val modelMsg = ChatMessage(
             id = nextId++, role = Role.MODEL, text = "",
             isStreaming = true, source = Source.CLOUD
         )
         _ui.update { it.copy(messages = it.messages + modelMsg) }
         trace?.route = "CLOUD"
+        // C-033 — the model that actually answers this turn (trace
+        // .modelId stays the local selection; see send()).
+        trace?.cloudModelId = modelId
         trace?.thinkingEnabled = false // Cloud replies never use on-device Thinking.
         // Fix 1 — the cloud reply row is created as streaming up front.
         viewModelScope.launch {
@@ -1009,21 +1179,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
             }
         }
-        val startMs = System.currentTimeMillis()
-        viewModelScope.launch {
-            val result = GeminiCloudClient.generate(state.geminiKey, promptRedaction.text, safeHistory)
-            val elapsed = System.currentTimeMillis() - startMs
-            result.onSuccess { rawText ->
-                // Phase 3.0 — cloud reply latency (send → first/only reply).
-                metricsStore.recordFirstResponseLatency(elapsed)
-                // Restore placeholders locally; mask anything that still
-                // looks like a real secret.
-                val text = redactor.inspectResponse(rawText, mapping)
+        // C-038 — tracked as cloudJob so leaving the conversation
+        // (newChat) or clearing the ViewModel cancels the call.
+        cloudJob = viewModelScope.launch {
+            // C-033 — NO silent fallback: cloud was chosen but there is
+            // no key. Say so plainly, keep the local model selected, and
+            // do not generate anything on-device for this turn.
+            if (state.geminiKey.isBlank()) {
+                val notice = CloudError.MissingKey.userMessage
                 val done = modelMsg.copy(
-                    text = text.ifBlank { "لم يصل رد من Gemini." },
+                    text = notice,
                     isStreaming = false,
-                    stats = GenStats(elapsed, text.length),
-                    hasVisibleContent = text.isNotBlank()
+                    hasVisibleContent = true
                 )
                 _ui.update { s ->
                     s.copy(
@@ -1031,46 +1198,113 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         isGenerating = false
                     )
                 }
-                // Fix 1 — complete the persisted row (with stats).
                 viewModelScope.launch {
                     try {
-                        chatHistory.completeAssistantMessage(
-                            modelMsg.id, done.text, statsElapsedMs = elapsed, statsChars = text.length
+                        chatHistory.saveAssistantCompleted(
+                            modelMsg.id, currentConversationId, notice, "CLOUD"
                         )
                     } catch (e: Exception) {
                     }
                 }
-                // Fix 9 — close the trace.
-                trace?.displayedFinalOutput = traceText(done.text)
-                trace?.visibleCharCount = done.text.length
+                trace?.displayedFinalOutput = traceText(notice)
+                trace?.visibleCharCount = notice.length
                 trace?.emptyFinal = false
+                trace?.errorType = "MISSING_KEY"
                 trace?.finishTimeMs = System.currentTimeMillis()
-                trace?.finishReason = "COMPLETED"
+                trace?.finishReason = "CLOUD_KEY_MISSING"
                 trace?.let { GenerationTraceLog.add(it.toTrace()) }
-            }.onFailure { e ->
-                val done = modelMsg.copy(
-                    text = "تعذّر الوصول إلى Gemini: ${e.message}",
-                    isStreaming = false
-                )
-                _ui.update { s ->
-                    s.copy(
-                        messages = s.messages.map { if (it.id == modelMsg.id) done else it },
-                        isGenerating = false
+                return@launch
+            }
+            // C-033 — one-shot REST call (non-streaming): the whole reply
+            // arrives in a single response; the outcome carries the
+            // classified error (if any) plus model id + elapsed + attempts
+            // for the trace. The key travels only in this call.
+            when (val outcome = cloudClient.generate(
+                state.geminiKey, modelId, promptRedaction.text, safeHistory
+            )) {
+                is CloudCallOutcome.Success -> {
+                    val elapsed = outcome.elapsedMs
+                    // C-038 — per-request wait measurement: the
+                    // trace records this call's wait + attempts,
+                    // and CloudLatencyLog keeps the multi-request
+                    // median. Recorded on failure too (below), so
+                    // slow failures count, not just fast successes.
+                    trace?.cloudElapsedMs = outcome.elapsedMs
+                    trace?.cloudAttempts = outcome.attempts
+                    CloudLatencyLog.record(modelId, outcome.elapsedMs, outcome.attempts)
+                    // Phase 3.0 — cloud reply latency (send → first/only reply).
+                    metricsStore.recordFirstResponseLatency(elapsed)
+                    // Restore placeholders locally; mask anything that still
+                    // looks like a real secret.
+                    val text = redactor.inspectResponse(outcome.text, mapping)
+                    val done = modelMsg.copy(
+                        text = text.ifBlank { "لم يصل رد من Gemini." },
+                        isStreaming = false,
+                        stats = GenStats(elapsed, text.length),
+                        hasVisibleContent = text.isNotBlank()
                     )
-                }
-                viewModelScope.launch {
-                    try {
-                        chatHistory.failAssistantMessage(modelMsg.id, done.text)
-                    } catch (e: Exception) {
+                    _ui.update { s ->
+                        s.copy(
+                            messages = s.messages.map { if (it.id == modelMsg.id) done else it },
+                            isGenerating = false
+                        )
                     }
+                    // Fix 1 — complete the persisted row (with stats).
+                    viewModelScope.launch {
+                        try {
+                            chatHistory.completeAssistantMessage(
+                                modelMsg.id, done.text, statsElapsedMs = elapsed, statsChars = text.length
+                            )
+                        } catch (e: Exception) {
+                        }
+                    }
+                    // Fix 9 — close the trace. One-shot cloud reply: the
+                    // first (and only) text arrives with the response, so
+                    // firstTokenTimeMs == finish time here.
+                    trace?.firstTokenTimeMs = System.currentTimeMillis()
+                    trace?.rawCharCount = text.length
+                    trace?.displayedFinalOutput = traceText(done.text)
+                    trace?.visibleCharCount = done.text.length
+                    trace?.emptyFinal = false
+                    trace?.finishTimeMs = System.currentTimeMillis()
+                    trace?.finishReason = "COMPLETED"
+                    trace?.let { GenerationTraceLog.add(it.toTrace()) }
                 }
-                trace?.displayedFinalOutput = traceText(done.text)
-                trace?.visibleCharCount = done.text.length
-                trace?.emptyFinal = false
-                trace?.errorType = e.message
-                trace?.finishTimeMs = System.currentTimeMillis()
-                trace?.finishReason = "CLOUD_ERROR"
-                trace?.let { GenerationTraceLog.add(it.toTrace()) }
+                is CloudCallOutcome.Failure -> {
+                    // C-038 — wait measurement on failure too (see
+                    // the Success branch: a timed-out call's 35s
+                    // wait is evidence, not a gap in the log).
+                    trace?.cloudElapsedMs = outcome.elapsedMs
+                    trace?.cloudAttempts = outcome.attempts
+                    CloudLatencyLog.record(modelId, outcome.elapsedMs, outcome.attempts)
+                    val done = modelMsg.copy(
+                        text = outcome.error.userMessage,
+                        isStreaming = false,
+                        hasVisibleContent = true
+                    )
+                    _ui.update { s ->
+                        s.copy(
+                            messages = s.messages.map { if (it.id == modelMsg.id) done else it },
+                            isGenerating = false
+                        )
+                    }
+                    viewModelScope.launch {
+                        try {
+                            chatHistory.failAssistantMessage(modelMsg.id, done.text)
+                        } catch (e: Exception) {
+                        }
+                    }
+                    trace?.displayedFinalOutput = traceText(done.text)
+                    trace?.visibleCharCount = done.text.length
+                    trace?.emptyFinal = false
+                    // Stable error kind name (not free text, not the raw
+                    // HTTP body): InvalidKey / RateLimited / ServerError /
+                    // NoInternet / InvalidModel / Unknown.
+                    trace?.errorType = outcome.error::class.simpleName
+                    trace?.finishTimeMs = System.currentTimeMillis()
+                    trace?.finishReason = "CLOUD_ERROR"
+                    trace?.let { GenerationTraceLog.add(it.toTrace()) }
+                }
             }
         }
     }
@@ -1101,8 +1335,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             trace?.let { GenerationTraceLog.add(it.toTrace()) }
             return
         }
+        // C-034 — working state while thinking: the cell's initial
+        // text is "بيحلل…" when this turn will think. ChatScreen
+        // renders message.text verbatim (and "…" for a blank cell),
+        // so the cell shows "بيحلل…" until the first token replaces
+        // it; while tokens flow but the parser still buffers thinking,
+        // it falls back to the existing "…" placeholder + spinner.
+        // Neither state ever shows thought text. No ChatScreen.kt
+        // change was needed (or made) for this.
+        val thinkingForCell = shouldUseThinking(prompt, state.thinkingEnabled, model)
         val modelMsg = ChatMessage(
-            id = nextId++, role = Role.MODEL, text = "",
+            id = nextId++, role = Role.MODEL,
+            text = if (thinkingForCell) "بيحلل…" else "",
             isStreaming = true, source = Source.ON_DEVICE
         )
         _ui.update { it.copy(messages = it.messages + modelMsg) }
@@ -1116,7 +1360,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         // Phase 3.0 — first-token latency: send() → first Token update.
         val sendStartMs = System.currentTimeMillis()
-        viewModelScope.launch {
+        // C-038 — tracked as generationJob so leaving the
+        // conversation (newChat) cancels the stream.
+        generationJob = viewModelScope.launch {
             try {
                 runOnDeviceAttempts(prompt, tips, modelMsg, sendStartMs, trace)
             } catch (e: CancellationException) {
@@ -1170,7 +1416,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val model = _ui.value.selectedModel
         var thinkingForTurn = shouldUseThinking(prompt, _ui.value.thinkingEnabled, model)
+        // C-034 — the FIRST attempt's thinking flag, kept for the
+        // trace even after the retry flips thinkingForTurn to
+        // false (trace?.thinkingWas is set from it below).
+        // C-034 — why the retry happened, if one ran ("THINKING_OVERFLOW"
+        // or "EMPTY_FINAL"); null when no retry ran.
+        var retryReason: String? = null
         trace?.thinkingEnabled = thinkingForTurn
+        trace?.thinkingWas = thinkingForTurn
         var attempt = 0
         while (attempt < 2) {
             val outcome = streamOnDeviceOnce(
@@ -1179,9 +1432,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
             when (outcome) {
                 is StreamOutcome.Ok -> {
-                    val finalText = outcome.text.ifBlank {
+                    val baseText = outcome.text.ifBlank {
                         "لم أستطع توليد رد واضح. جرّب إعادة المحاولة."
                     }
+                    // C-038 — the post-answer thinking line is GONE
+                    // from the chat bubble. The measured counters
+                    // (thinking time + thoughtChars + retry flag)
+                    // still exist — they are recorded in the trace
+                    // below (thinkingMs / thoughtChars /
+                    // retryAttempt / retryReason) and rendered by
+                    // the Proof dashboard's advanced performance
+                    // section via ThinkingChannelBudget.
+                    // formatThinkingLine. An ordinary user sees
+                    // only the answer; the counters are advanced
+                    // diagnostics, not chat content. The line is
+                    // still NOT a "reasons summary": no honest
+                    // summary can be produced from counters alone.
+                    val finalText = baseText
                     finishModelMessage(modelMsg.id, finalText, outcome.stats, isError = false)
                     trace?.displayedFinalOutput = traceText(finalText)
                     // Fix 9 — counts, not text: rawCharCount is the raw
@@ -1191,6 +1458,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     trace?.visibleCharCount = finalText.length
                     // Fix C — tool-call counter for this generation.
                     trace?.toolCallCount = outcome.stats.toolCalls
+                    // C-034 — Thinking-retry trail.
+                    trace?.thoughtChars = outcome.stats.thoughtChars
+                    // C-038 — thinking-phase duration, for the
+                    // dashboard's advanced section (never the bubble).
+                    trace?.thinkingMs = outcome.stats.thinkingMs
+                    trace?.retryAttempt = attempt
+                    trace?.retryReason = retryReason
                     trace?.emptyFinal = false
                     trace?.finishTimeMs = System.currentTimeMillis()
                     trace?.finishReason = if (attempt == 0) "COMPLETED" else "COMPLETED_AFTER_THINKING_RETRY"
@@ -1226,6 +1500,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     trace?.finishTimeMs = System.currentTimeMillis()
                     if (thinkingForTurn && attempt == 0) {
                         // Silent fallback: one retry with Thinking OFF.
+                        retryReason = outcome.reason
+                        trace?.retryAttempt = attempt
+                        trace?.retryReason = outcome.reason
                         trace?.finishReason = if (outcome.reason == "THINKING_OVERFLOW") {
                             "THINKING_OVERFLOW_RETRY"
                         } else {
@@ -1240,6 +1517,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val fallback = "لم يصل رد واضح. جرّب إعادة المحاولة."
                     finishModelMessage(modelMsg.id, fallback, null, isError = false)
                     trace?.displayedFinalOutput = traceText(fallback)
+                    // C-034 — the attempt that produced this outcome
+                    // (0 = no retry ran, 1 = after one Thinking-OFF
+                    // retry) + the counted thought of the last attempt.
+                    trace?.retryAttempt = attempt
+                    trace?.retryReason = retryReason
+                    trace?.thoughtChars = outcome.stats?.thoughtChars
                     trace?.finishReason = "EMPTY_AFTER_RETRY"
                     trace?.let { GenerationTraceLog.add(it.toTrace()) }
                     viewModelScope.launch {
@@ -1287,7 +1570,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             text = text,
                             isStreaming = false,
                             stats = stats ?: it.stats,
-                            hasVisibleContent = text.isNotEmpty()
+                            hasVisibleContent = text.isNotEmpty(),
+                            // C-038 — a finished cell never shows
+                            // the thinking indicator, on any path.
+                            isThinking = false
                         )
                     } else it
                 },
@@ -1363,6 +1649,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             repository.generateFlow(model, withTips(prompt, tips), thinking)
                 .collectLatest { update ->
                     when (update) {
+                        is GenerationUpdate.ThinkingActive -> {
+                            // C-038 — live thinking indicator: the
+                            // engine drives this from the thought
+                            // channel / thinking phase, so the cell
+                            // shows "still thinking" while the model
+                            // is thinking — including after visible
+                            // content arrived, if a later chunk still
+                            // carries thought — and clears it the
+                            // moment pure content flows.
+                            _ui.update { s ->
+                                s.copy(
+                                    messages = s.messages.map {
+                                        if (it.id == modelMsg.id) it.copy(isThinking = update.active) else it
+                                    }
+                                )
+                            }
+                        }
                         is GenerationUpdate.Token -> {
                             if (update.fullText.isNotBlank()) lastTokenText = update.fullText
                             // Patch 1: the parser emits "" while it
@@ -1447,7 +1750,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        repository.unload()
+        // C-038 — best-effort only: viewModelScope is cancelled
+        // right after onCleared returns, so this unload may not
+        // complete if a generation holds the conversation lock;
+        // the engine is application-scoped, so a missed unload
+        // here leaks nothing the user can observe.
+        viewModelScope.launch { repository.unload() }
         super.onCleared()
     }
 }

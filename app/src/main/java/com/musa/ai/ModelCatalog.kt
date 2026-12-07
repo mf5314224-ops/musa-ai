@@ -66,6 +66,41 @@ object ModelCatalog {
 
     val ALL: List<ModelInfo> = listOf(QWEN_06B, QWEN_17B, GEMMA4_E2B)
 
+    /**
+     * C-038 (C-033 follow-up) — the seven PLACEHOLDER entries from
+     * council models.json (status PLACEHOLDER, selectable=false):
+     * ChatGPT, Qwen API, Kimi, Claude, GLM, Copilot, DeepSeek.
+     * VERIFIED against the app code: NONE of these ids exists in
+     * ModelCatalog.ALL (only the three on-device models above do),
+     * so the ModelPickerSheet never listed them — the task's
+     * background ("7 PLACEHOLDER items appear in the picker") is
+     * not what the code does. This set exists so the exclusion is
+     * EXPLICIT and unit-tested instead of accidental: the picker
+     * filters through [isOfferableInPicker], and any future
+     * registry that adds one of these ids stays excluded by
+     * default. No prices, no capabilities, no claims about these
+     * providers are recorded here — only their ids, copied
+     * verbatim from council/round1/models.json.
+     */
+    val PLACEHOLDER_IDS: Set<String> = setOf(
+        "chatgpt-openai",
+        "qwen-api-alibaba",
+        "kimi-moonshot",
+        "claude-anthropic",
+        "glm-zhipu",
+        "copilot-microsoft",
+        "deepseek"
+    )
+
+    /**
+     * C-038 — true when a model id may be offered as a choice in
+     * the picker. A PLACEHOLDER id is never offerable, even if
+     * some future list contains it; every id in [ALL] is
+     * offerable (downloadability is a separate, existing check
+     * in the picker — a model must also be downloaded).
+     */
+    fun isOfferableInPicker(id: String): Boolean = id !in PLACEHOLDER_IDS
+
     val DEFAULT: ModelInfo = QWEN_06B
 
     fun byId(id: String): ModelInfo = ALL.firstOrNull { it.id == id } ?: DEFAULT

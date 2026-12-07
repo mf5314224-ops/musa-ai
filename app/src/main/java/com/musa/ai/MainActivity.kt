@@ -84,7 +84,9 @@ fun MusaApp() {
                         benchmarkResults = ui.benchmarkResults,
                         benchmarkRunning = ui.benchmarkRunning,
                         onBack = { vm.toggleDashboard(false) },
-                        onRunBenchmark = { vm.runBenchmark() }
+                        onRunBenchmark = { vm.runBenchmark() },
+                        // C-038 — advanced performance section input.
+                        recentTraces = ui.recentTraces
                     )
                     ui.showMemory -> MemoryScreen(
                         state = ui,
@@ -132,6 +134,7 @@ fun MusaApp() {
                         onOpenDashboard = { vm.toggleDashboard(true) },
                         onCorrect = { id, text -> vm.recordCorrection(id, text) },
                         onSelectModel = { vm.selectModel(it) },
+                        onSelectCloudModel = { vm.selectCloudModel(it) },
                         onThinkingChange = { vm.setThinking(it) },
                         onSuggestion = { prompt -> vm.setInput(prompt); vm.send() }
                     )

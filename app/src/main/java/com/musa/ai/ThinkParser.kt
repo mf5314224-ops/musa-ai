@@ -47,6 +47,19 @@ class ThinkingOverflowException :
     Exception("Thinking exceeded its token budget without producing visible output.")
 
 /**
+ * C-038 — the generation ran longer than
+ * [com.musa.ai.debate.ThinkingChannelBudget.TOTAL_GENERATION_CAP_MS]
+ * (10 minutes, conservative and unmeasured). A HARD failure, never
+ * a Thinking-OFF retry: re-running a generation that already burned
+ * 10 minutes would only burn the same time again. Callers that
+ * catch Throwable (ChatViewModel.streamOnDeviceOnce,
+ * generateFullText) surface it as a Failed generation; it is never
+ * converted to StreamOutcome.Empty, so no silent retry follows.
+ */
+class GenerationTotalTimeoutException :
+    Exception("Generation exceeded the 10-minute total cap.")
+
+/**
  * Removes every thinking block from a complete [text]:
  *  - `<think>...</think>` pairs are removed; text before/after is kept.
  *  - An orphan `</think>` (no opening tag before it) removes everything

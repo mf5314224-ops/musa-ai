@@ -46,6 +46,16 @@ sealed interface GenerationUpdate {
      * The ViewModel no longer samples; do NOT re-add a sampler here.
      */
     data class Done(val stats: GenStats, val finalText: String = "") : GenerationUpdate
+
+    /**
+     * C-038 — the model is currently in its thinking phase (or a
+     * later chunk still carries thought). The ViewModel maps it
+     * to ChatMessage.isThinking; the UI shows the "still
+     * thinking" indicator only while this is true, so the
+     * indicator follows the thinking phase/channel instead of a
+     * fixed opening text. Carries no thought text, only a flag.
+     */
+    data class ThinkingActive(val active: Boolean) : GenerationUpdate
 }
 
 class LlmEngineRepository(
@@ -140,17 +150,26 @@ class LlmEngineRepository(
             },
             onError = { close(it) },
             mode = mode,
-            generationConfig = generationConfig
+            generationConfig = generationConfig,
+            // C-038 — thinking-phase signal, forwarded as a flow
+            // update (trySend is thread-safe; the engine calls it
+            // from its Default-dispatcher coroutines).
+            onThinkingChanged = { active -> trySend(GenerationUpdate.ThinkingActive(active)) }
         )
         awaitClose()
     }
 
-    /** Close the current conversation (one Conversation per chat session). */
-    fun newSession() {
+    /**
+     * Close the current conversation (one Conversation per chat session).
+     * C-038 — suspend + mutex-guarded in the engine: waits for any
+     * running generation to finish instead of racing native prefill.
+     */
+    suspend fun newSession() {
         engine.newConversation()
     }
 
-    fun unload() {
+    /** C-038 — suspend + mutex-guarded in the engine (see [newSession]). */
+    suspend fun unload() {
         engine.unload()
         loadedModelId = null
         activeBackend = null
