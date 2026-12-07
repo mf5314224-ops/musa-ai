@@ -136,7 +136,11 @@ class SessionExpiryWatchdogTest {
         assertTrue(session.isLive())
         assertFalse(watchdog.isRunning)
         delay(600L)
-        assertTrue("cancelled watchdog never closed the session, even past the cap", session.isLive())
+        // CI #131: past the cap the session is expired, so isLive()
+        // is false by design even though nothing closed it — the
+        // watchdog's promise is "never CLOSED the session", which is
+        // a state check, not a liveness check.
+        assertEquals("cancelled watchdog never closed the session, even past the cap", CaptureSessionState.LIVE, session.state)
         assertEquals(0, expiredCalls.get())
         assertFalse(watchdog.hasFired)
         assertTrue("the plan's own finally close still works", session.close(CaptureSessionCloseReason.PLAN_END))

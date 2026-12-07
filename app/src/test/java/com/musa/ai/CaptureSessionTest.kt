@@ -612,9 +612,13 @@ class CaptureSessionTest {
         }
         // Short test cap (200 ms): the watchdog fires while a step
         // would still be running, exactly like the 60 s cap mid-step.
+        // CI #131: no frozen clock — the watchdog's fire() only closes
+        // when isExpired() is true, and a frozen clock never expires,
+        // so the watchdog could never fire. The real clock (default)
+        // is what the other watchdog tests use.
         val session = CaptureSession(
             projection = projection, frameSource = source,
-            clock = { 1_000L }, maxSessionMs = 200L
+            maxSessionMs = 200L
         )
         assertTrue(session.open())
         val fired = CompletableDeferred<CaptureSession>()
