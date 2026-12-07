@@ -1335,3 +1335,100 @@ class ThinkingBudgetTest {
         assertEquals("", parser.thinkingText)
     }
 }
+
+// ---- F-1 tests: bounded Flow-end wait + no-double-close guard ----
+//
+// F-1 (Round 6 merge, س1) covers only the pure policy extracted into
+// LlmEngine.kt: the 100 ms / 3–5 s bounded wait ([FlowEndWaiter]),
+// the per-generation completion signal ([FlowCompletion]), and the
+// identity guard against closing the same Conversation twice
+// ([SingleCloseGuard]). The native side (Conversation.cancelProcess /
+// close, the waiter coroutine itself) cannot run on the JVM — no
+// engine, no model — so the on-device proof is: cancel a live
+// generation, confirm the close lands only after the Flow ends (or
+// the 4 s timeout leaves the session poisoned and un-closed), and
+// confirm the next message builds a fresh conversation.
+
+class F1CancelWaitTest {
+
+    @Test
+    fun pollIntervalIs100MsAndTimeoutWithin3To5Seconds() {
+        assertEquals(100L, FLOW_END_POLL_MS)
+        assertTrue(FLOW_END_TIMEOUT_MS in 3_000L..5_000L)
+    }
+
+    @Test
+    fun waiterReturnsImmediatelyWhenFlowAlreadyEnded() {
+        var sleeps = 0
+        val waiter = FlowEndWaiter(sleep = { sleeps++ }, nowMs = { 0L })
+        assertTrue(waiter.awaitFlowEnd { true })
+        assertEquals(0, sleeps)
+    }
+
+    @Test
+    fun waiterPollsEvery100MsUntilFlowEnds() {
+        var now = 0L
+        var checks = 0
+        val waiter = FlowEndWaiter(
+            sleep = { ms -> now += ms },
+            nowMs = { now }
+        )
+        // Flow ends on the 3rd check: 2 sleeps of 100 ms, 200 ms total.
+        val ended = waiter.awaitFlowEnd { ++checks >= 3 }
+        assertTrue(ended)
+        assertEquals(3, checks)
+        assertEquals(200L, now)
+    }
+
+    @Test
+    fun waiterTimesOutWhenFlowNeverEnds() {
+        var now = 0L
+        var sleeps = 0
+        val waiter = FlowEndWaiter(
+            sleep = { ms -> now += ms; sleeps++ },
+            nowMs = { now }
+        )
+        assertFalse(waiter.awaitFlowEnd { false })
+        // Bounded: exactly timeout / poll sleeps, never more.
+        assertEquals(40, sleeps)
+        assertEquals(4_000L, now)
+    }
+
+    @Test
+    fun waiterTimeoutIsBoundedWithCustomValues() {
+        var now = 0L
+        var sleeps = 0
+        val waiter = FlowEndWaiter(
+            pollMs = 50L,
+            timeoutMs = 120L,
+            sleep = { ms -> now += ms; sleeps++ },
+            nowMs = { now }
+        )
+        assertFalse(waiter.awaitFlowEnd { false })
+        assertEquals(3, sleeps)
+        assertEquals(150L, now)
+    }
+
+    @Test
+    fun flowCompletionStartsEnded() {
+        // A cancel racing a Flow that never started must close
+        // immediately, not wait out the timeout.
+        assertTrue(FlowCompletion().ended.get())
+    }
+
+    @Test
+    fun closeGuardSameTokenClosesOnlyOnce() {
+        val guard = SingleCloseGuard()
+        val token = Any()
+        assertTrue(guard.tryMarkClosed(token))
+        assertFalse(guard.tryMarkClosed(token))
+        assertFalse(guard.tryMarkClosed(token))
+    }
+
+    @Test
+    fun closeGuardDifferentTokenStillCloses() {
+        val guard = SingleCloseGuard()
+        assertTrue(guard.tryMarkClosed(Any()))
+        assertTrue(guard.tryMarkClosed(Any()))
+    }
+}
