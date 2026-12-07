@@ -45,6 +45,15 @@ data class GenerationTrace(
     val requestId: String,
     val conversationId: String,
     val modelId: String,
+    /**
+     * C-033 — the cloud model that actually answered this turn
+     * (e.g. "gemini-3.5-flash-lite"), null for on-device turns.
+     * [modelId] stays the locally selected model (TurnTrace.modelId is
+     * a val set at send() time), so for route=CLOUD this field — not
+     * modelId — is the authoritative model. Together with route=CLOUD
+     * and finishTimeMs - startTimeMs it records every cloud call.
+     */
+    val cloudModelId: String? = null,
     /** DIRECT_CHAT | AGENT_TASK | CLOUD */
     val route: String,
     /** Was Thinking ON for this turn's generation (null if no generation ran). */
@@ -70,6 +79,40 @@ data class GenerationTrace(
     val errorType: String?,
     /** COMPLETED | COMPLETED_AFTER_THINKING_RETRY | EMPTY_AFTER_RETRY | ERROR | AGENT_FAILED | ... */
     val finishReason: String?,
+    /**
+     * C-034 — Thinking-retry trail (agent + chat paths). [thinkingWas]
+     * is the thinking flag of the FIRST attempt (null if no generation
+     * ran); [retryAttempt] is the attempt index that produced the final
+     * outcome (0 = first attempt, 1 = after one Thinking-OFF retry);
+     * [retryReason] is why a retry happened ("THINKING_OVERFLOW" /
+     * "EMPTY_THINKING_RETRY", null when no retry ran); [thoughtChars]
+     * is the counted thought-channel length for the turn (null when no
+     * stats exist). Counts only — never thought text, never a quality
+     * score.
+     */
+    val thinkingWas: Boolean?,
+    val retryAttempt: Int?,
+    val retryReason: String?,
+    val thoughtChars: Int?,
+    /**
+     * C-038 — thinking-phase duration in ms (stream start → first
+     * visible chunk, from GenStats.thinkingMs; null when thinking
+     * was off or no visible chunk arrived). Shown ONLY in the
+     * Proof dashboard's advanced performance section, never in
+     * the chat bubble. A measurement, never a quality score.
+     */
+    val thinkingMs: Long?,
+    /**
+     * C-038 — cloud wait time in ms for route=CLOUD turns: the
+     * elapsed time of the Gemini call (all attempts, from
+     * CloudCallOutcome.elapsedMs), null for on-device turns.
+     * Together with [cloudAttempts] it is the per-request latency
+     * record the C-033 follow-up asks for; the multi-request
+     * summary (median over recent calls) lives in CloudLatencyLog.
+     */
+    val cloudElapsedMs: Long?,
+    /** C-038 — HTTP attempts for the cloud call (1–2), null for on-device turns. */
+    val cloudAttempts: Int?,
     // Planner / operator / reflector trail (PII-redacted, truncated).
     val plannerInput: String?,
     val plannerOutput: String?,
@@ -90,6 +133,8 @@ class TurnTrace(
     val modelId: String
 ) {
     var route: String = "UNKNOWN"
+    /** C-033 — cloud model id for route=CLOUD turns, null otherwise (see [GenerationTrace.cloudModelId]). */
+    var cloudModelId: String? = null
     var thinkingEnabled: Boolean? = null
     val startTimeMs: Long = System.currentTimeMillis()
     var firstTokenTimeMs: Long? = null
@@ -100,6 +145,17 @@ class TurnTrace(
     var toolCallCount: Int? = null
     var errorType: String? = null
     var finishReason: String? = null
+    /** C-034 — Thinking-retry trail (see GenerationTrace). */
+    var thinkingWas: Boolean? = null
+    var retryAttempt: Int? = null
+    var retryReason: String? = null
+    var thoughtChars: Int? = null
+    /** C-038 — thinking-phase duration in ms (see GenerationTrace.thinkingMs). */
+    var thinkingMs: Long? = null
+    /** C-038 — cloud wait time in ms (see GenerationTrace.cloudElapsedMs). */
+    var cloudElapsedMs: Long? = null
+    /** C-038 — HTTP attempts for the cloud call (see GenerationTrace.cloudAttempts). */
+    var cloudAttempts: Int? = null
     var plannerInput: String? = null
     var plannerOutput: String? = null
     var operatorAction: String? = null
@@ -113,6 +169,7 @@ class TurnTrace(
         requestId = requestId,
         conversationId = conversationId,
         modelId = modelId,
+        cloudModelId = cloudModelId,
         route = route,
         thinkingEnabled = thinkingEnabled,
         startTimeMs = startTimeMs,
@@ -124,6 +181,13 @@ class TurnTrace(
         toolCallCount = toolCallCount,
         errorType = errorType,
         finishReason = finishReason,
+        thinkingWas = thinkingWas,
+        retryAttempt = retryAttempt,
+        retryReason = retryReason,
+        thoughtChars = thoughtChars,
+        thinkingMs = thinkingMs,
+        cloudElapsedMs = cloudElapsedMs,
+        cloudAttempts = cloudAttempts,
         plannerInput = plannerInput?.take(MAX_TEXT_CHARS),
         plannerOutput = plannerOutput?.take(MAX_TEXT_CHARS),
         operatorAction = operatorAction?.take(MAX_TEXT_CHARS),
@@ -155,7 +219,12 @@ object GenerationTraceLog {
         Log.i(
             "MusaTrace",
             "req=${trace.requestId} route=${trace.route} model=${trace.modelId} " +
+                "cloudModel=${trace.cloudModelId ?: "-"} " +
                 "thinking=${trace.thinkingEnabled} finish=${trace.finishReason} " +
+                "thinkingWas=${trace.thinkingWas} retryAttempt=${trace.retryAttempt} " +
+                "retryReason=${trace.retryReason} thoughtChars=${trace.thoughtChars} " +
+                "thinkingMs=${trace.thinkingMs} " +
+                "cloudElapsedMs=${trace.cloudElapsedMs} cloudAttempts=${trace.cloudAttempts} " +
                 "rawChars=${trace.rawCharCount} visibleChars=${trace.visibleCharCount} " +
                 "emptyFinal=${trace.emptyFinal} toolCalls=${trace.toolCallCount} " +
                 "error=${trace.errorType}"
