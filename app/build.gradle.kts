@@ -36,7 +36,10 @@ android {
     // (signed with the old throwaway key); from build 134 on, updates
     // install normally over the previous build.
     signingConfigs {
-        create("debug") {
+        // CI #134: the Android plugin already creates a "debug"
+        // signing config — create() threw "already exists", so
+        // configure the existing one instead of creating it.
+        getByName("debug") {
             storeFile = file("musa-debug.keystore")
             storePassword = "musa-debug-2026"
             keyAlias = "musa-debug"
