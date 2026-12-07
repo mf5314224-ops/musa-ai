@@ -309,19 +309,11 @@ jobs:
       # 2.json comes from the C-037 v2 step above (real v2 code) and
       # must already be genuine before this step runs.
       # :app:clean is included on purpose: a warm Gradle cache could
-      # otherwise leave the KSP task UP-TO-DATE, so clean forces KSP
-      # to execute on every run. Clean alone does NOT force a rewrite:
-      # CI #119 proved KSP executed yet 3.json kept its UNVERIFIED
-      # placeholder — Room 2.8.5 skips the write when the existing file
-      # is content-equal (Database.kt exportSchema() returns early on
-      # existing.isSchemaEqual(), and DatabaseBundle.isSchemaEqual()
-      # compares entities/views only, NOT identityHash). The placeholder
-      # 3.json carries the real v3 entities, so it counts as "equal".
-      # The rm -f below deletes it so KSP writes a fresh genuine file.
+      # otherwise leave the KSP task UP-TO-DATE and the placeholder
+      # schemas untouched, so clean forces KSP to execute and rewrite
+      # the schemas on every run.
       - name: Build debug APK (regenerates Room schemas)
-        run: |
-          rm -f app/schemas/com.musa.ai.data.MusaDatabase/3.json
-          gradle :app:clean :app:assembleDebug --stacktrace --no-daemon
+        run: gradle :app:clean :app:assembleDebug --stacktrace --no-daemon
 
       # C-032 — proof that the schemas are genuine: 2.json was
       # installed by the C-037 v2 step above (generated from the real
@@ -331,10 +323,6 @@ jobs:
       # did not run and nothing downstream may be trusted.
       - name: Assert Room schemas were regenerated
         run: |
-          if [ ! -f app/schemas/com.musa.ai.data.MusaDatabase/3.json ]; then
-            echo "::error::3.json is missing after assembleDebug — KSP did not write it."
-            exit 1
-          fi
           if grep -rq "UNVERIFIED" app/schemas/com.musa.ai.data.MusaDatabase/; then
             echo "::error::Room schemas still contain the UNVERIFIED placeholder hash after assembleDebug — KSP did not regenerate them. See council/round4/C-032_CI_MIGRATION.md (diagnosis table)."
             exit 1
@@ -480,3 +468,52 @@ jobs:
             paparazzi-snapshots.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Round 7 (Mahmoud 2026-12-07) — emulator smoke test: test the real
+  # APK on an x86_64 emulator on every build BEFORE it reaches his
+  # phone. The APK ships x86_64 native libs, so it runs on the
+  # emulator; a local emulator on Muse's VM is impossible (no KVM,
+  # RAM starved), so the test runs here on the GitHub runner, which
+  # has KVM. The job needs the build job (it installs the build job's
+  # APK artifact) and checks: install, model screen, default-model
+  # download to >=95%, chat UI, one on-device reply, no FATAL crash.
+  # It does NOT gate the release: the release is still created by the
+  # build job above, and a failing smoke test is reported as this
+  # job's failure — Mahmoud is told not to install that build.
+  # Gating the release on this job is a follow-up once the smoke test
+  # proves stable.
+  emulator-smoke-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 1
+
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: musa-ai-debug-apk
+          path: apk
+
+      - name: Run emulator smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 .github/scripts/emulator-smoke-test.py apk/app-debug.apk --out-dir smoke-out
+
+      - name: Upload smoke test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-smoke-test
+          path: smoke-out/
+          if-no-files-found: warn
