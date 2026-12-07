@@ -10,7 +10,7 @@ plugins {
 
 android {
     namespace = "com.musa.ai"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.musa.ai"
@@ -97,8 +97,9 @@ dependencies {
     // C-027 (Round 3) — WorkManager 2.10.5, pinned in
     // council/round2/VERSION_PINS.md §(a); unblocks C-002
     // (DebateForegroundService is a dataSync foreground service).
-    // 2.12.0 is the upgrade candidate ONLY — not pinned: its
-    // compileSdk-34 compatibility is unverified (see C-027 note).
+    // 2.12.0 is the upgrade candidate ONLY — not pinned.
+    // CI #115: WorkManager 2.10.5 needs compileSdk 35+ (checkDebugAarMetadata
+    // failed on 34) — compileSdk raised to 36; targetSdk stays 34.
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     // Verdict 3(b): Migration tests run against a real DB.
     testImplementation("androidx.room:room-testing:2.8.5")
