@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.musa.ai.ChatUiState
 import com.musa.ai.EngineState
+import com.musa.ai.Source
+import com.musa.ai.cloud.CloudModels
 import com.musa.ai.ui.components.LoadingIndicator
 import com.musa.ai.ui.components.MusaCard
 
@@ -57,9 +59,17 @@ fun TaskProgressCard(
     val lastMsg = state.messages.lastOrNull()
     val isAgent = lastMsg?.isStreaming == true &&
         (lastMsg.text.startsWith("جارٍ تنفيذ المهمة") || state.checklist.isNotEmpty())
+    // C-038 — the cloud wait names the selected cloud model
+    // explicitly ("بانتظار Gemini 3.5 Flash-Lite…"), and a
+    // thinking on-device turn says "بيفكّر…" while the thought
+    // channel is active — both derived from existing state, no
+    // new ViewModel field.
+    val cloudName = CloudModels.byId(state.selectedCloudModelId)?.displayName ?: "Gemini"
     val statusText = when {
         state.engineState == EngineState.LOADING -> "بيجهّز النموذج…"
         isAgent -> "موسى بينفّذ على الهاتف…"
+        lastMsg?.isStreaming == true && lastMsg.source == Source.CLOUD -> "بانتظار $cloudName…"
+        lastMsg?.isStreaming == true && lastMsg.isThinking -> "بيفكّر…"
         lastMsg?.isStreaming == true -> "موسى بيكتب…"
         else -> "بيفكر في طلبك…"
     }

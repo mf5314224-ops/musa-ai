@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import com.musa.ai.ChatUiState
 import com.musa.ai.ModelInfo
 import com.musa.ai.Role
+import com.musa.ai.cloud.CloudModels
 import com.musa.ai.ui.navigation.ChatDrawer
 import kotlinx.coroutines.launch
 
@@ -61,7 +62,9 @@ fun MusaChatScreen(
     onCorrect: (Long, String) -> Unit = { _, _ -> },
     onSelectModel: (ModelInfo) -> Unit = {},
     onThinkingChange: (Boolean) -> Unit = {},
-    onSuggestion: (String) -> Unit = {}
+    onSuggestion: (String) -> Unit = {},
+    // C-033 — pick a cloud model from the picker (default no-op).
+    onSelectCloudModel: (String) -> Unit = {}
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -69,7 +72,8 @@ fun MusaChatScreen(
 
     val lastUserText = state.messages.lastOrNull { it.role == Role.USER }?.text
     val modelLabel = if (state.cloudEnabled && state.geminiKey.isNotBlank()) {
-        "سحابي — Gemini"
+        // C-033 — show WHICH cloud model answers, not just "Gemini".
+        "سحابي — ${CloudModels.byId(state.selectedCloudModelId)?.displayName ?: "Gemini"}"
     } else {
         "محلي · ${state.selectedModel.displayName.substringBefore(" —")}"
     }
@@ -103,6 +107,7 @@ fun MusaChatScreen(
                     input = state.input,
                     isGenerating = state.isGenerating,
                     thinkingEnabled = state.thinkingEnabled,
+                    thinkingCapable = state.selectedModel.thinkingCapable,
                     onInputChange = onInputChange,
                     onSend = onSend,
                     onOpenVoice = onOpenVoice,
@@ -147,7 +152,8 @@ fun MusaChatScreen(
             state = state,
             onDismiss = { showModelSheet = false },
             onSelectModel = { onSelectModel(it); showModelSheet = false },
-            onOpenSettings = onOpenSettings
+            onOpenSettings = onOpenSettings,
+            onSelectCloudModel = onSelectCloudModel
         )
     }
 }

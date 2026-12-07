@@ -66,7 +66,10 @@ fun MessageComposer(
     onOpenVoice: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onThinkingChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Fix 3 — the Thinking switch is disabled on models that are not
+    // thinking-capable (Qwen3 0.6B).
+    thinkingCapable: Boolean = true
 ) {
     var showTools by remember { mutableStateOf(false) }
 
@@ -123,6 +126,7 @@ fun MessageComposer(
     if (showTools) {
         ToolsSheet(
             thinkingEnabled = thinkingEnabled,
+            thinkingCapable = thinkingCapable,
             onDismiss = { showTools = false },
             onOpenModelPicker = {
                 showTools = false
@@ -141,6 +145,7 @@ fun MessageComposer(
 @Composable
 private fun ToolsSheet(
     thinkingEnabled: Boolean,
+    thinkingCapable: Boolean,
     onDismiss: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenVoice: () -> Unit,
@@ -199,7 +204,8 @@ private fun ToolsSheet(
                 }
                 Switch(
                     checked = thinkingEnabled,
-                    onCheckedChange = onThinkingChange
+                    onCheckedChange = onThinkingChange,
+                    enabled = thinkingCapable
                 )
             }
             Spacer(modifier = Modifier.height(16.dp))

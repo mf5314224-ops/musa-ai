@@ -92,7 +92,12 @@ fun AssistantMessage(
         }
         if (message.isStreaming) {
             Spacer(modifier = Modifier.height(4.dp))
-            LoadingIndicator(text = "موسى بيكتب…")
+            // C-038 — while the model is still thinking (thought
+            // channel / thinking phase, via message.isThinking)
+            // the indicator says so — including after visible
+            // content arrived, if a later chunk still carries
+            // thought. Otherwise the plain writing indicator.
+            LoadingIndicator(text = if (message.isThinking) "بيفكّر…" else "موسى بيكتب…")
         }
         if (!message.isStreaming) {
             Row(verticalAlignment = Alignment.CenterVertically) {

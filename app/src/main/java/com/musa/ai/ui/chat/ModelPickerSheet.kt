@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.musa.ai.ChatUiState
 import com.musa.ai.ModelCatalog
 import com.musa.ai.ModelInfo
+import com.musa.ai.cloud.CloudModels
 
 /**
  * Musa Conversational UI — model picker (ModalBottomSheet, Phase 2).
@@ -47,7 +48,9 @@ fun ModelPickerSheet(
     state: ChatUiState,
     onDismiss: () -> Unit,
     onSelectModel: (ModelInfo) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    // C-033 — pick a cloud model. Default no-op keeps older call sites compiling.
+    onSelectCloudModel: (String) -> Unit = {}
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -62,8 +65,12 @@ fun ModelPickerSheet(
             )
             Spacer(modifier = Modifier.height(8.dp))
 
+            // C-038 — explicit PLACEHOLDER exclusion: a placeholder
+            // id is never offerable, even if a future list contained
+            // it (verified: none of the seven PLACEHOLDER ids from
+            // council models.json is in ModelCatalog.ALL today).
             val downloaded = ModelCatalog.ALL.filter {
-                state.downloadedIds.contains(it.id)
+                state.downloadedIds.contains(it.id) && ModelCatalog.isOfferableInPicker(it.id)
             }
             if (downloaded.isEmpty()) {
                 Text(
@@ -116,21 +123,83 @@ fun ModelPickerSheet(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
-            if (state.cloudEnabled && state.geminiKey.isNotBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Filled.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "الوضع السحابي مفعّل: تُرسل الرسائل إلى Gemini بعد إخفاء " +
-                            "البيانات الحساسة على جهازك.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            // C-033 — cloud models, shown ONLY when a Gemini key is stored.
+            // With no key the list is empty by design (see
+            // CloudModels.textChatModels): the sheet offers Settings
+            // instead of a model that cannot run. Selecting a cloud model
+            // activates cloud chat with that id; the local model stays
+            // selected underneath. The Live voice model never appears
+            // here — it is voice-only, never text chat.
+            if (state.geminiKey.isNotBlank()) {
+                Text(
+                    text = "نماذج Gemini السحابية",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "رد واحد غير متدفق — يصل كاملاً دفعة واحدة. تُرسل الرسائل إلى Gemini بعد إخفاء البيانات الحساسة على جهازك.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                for (cloudModel in CloudModels.textChatModels(hasApiKey = true)) {
+                    val cloudSelected = state.cloudEnabled &&
+                        state.selectedCloudModelId == cloudModel.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = cloudSelected,
+                                onClick = {
+                                    if (!cloudSelected) {
+                                        onSelectCloudModel(cloudModel.id)
+                                        onDismiss()
+                                    }
+                                },
+                                role = Role.RadioButton
+                            )
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = cloudSelected,
+                            onClick = {
+                                if (!cloudSelected) {
+                                    onSelectCloudModel(cloudModel.id)
+                                    onDismiss()
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = cloudModel.displayName,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = "سحابي • يحتاج إنترنت ومفتاح Gemini",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (state.cloudEnabled) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "الوضع السحابي مفعّل: تُرسل الرسائل إلى Gemini بعد إخفاء " +
+                                "البيانات الحساسة على جهازك.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             } else {
                 TextButton(onClick = {
