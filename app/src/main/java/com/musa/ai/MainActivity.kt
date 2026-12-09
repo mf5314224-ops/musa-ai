@@ -45,12 +45,13 @@ fun MusaApp() {
     // Fix 5 — system Back from a sub-screen (Settings / Memory / Voice /
     // Dashboard) returns to chat instead of leaving the app. Back from
     // the chat itself keeps the default behavior (exits the app).
-    val showingSubScreen = ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard
+    val showingSubScreen = ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard || ui.showAgents
     BackHandler(enabled = showingSubScreen) {
         vm.toggleSettings(false)
         vm.toggleMemory(false)
         vm.toggleVoice(false)
         vm.toggleDashboard(false)
+        vm.toggleAgents(false)
     }
     // Fix 4 — dark mode: SYSTEM follows the system, LIGHT / DARK force it.
     val darkTheme = when (ui.darkMode) {
@@ -87,6 +88,9 @@ fun MusaApp() {
                         onRunBenchmark = { vm.runBenchmark() },
                         // C-038 — advanced performance section input.
                         recentTraces = ui.recentTraces
+                    )
+                    ui.showAgents -> AgentsScreen(
+                        onBack = { vm.toggleAgents(false) }
                     )
                     ui.showMemory -> MemoryScreen(
                         state = ui,
@@ -144,6 +148,7 @@ fun MusaApp() {
                         onOpenMemory = { vm.toggleMemory(true) },
                         onOpenVoice = { vm.toggleVoice(true) },
                         onOpenDashboard = { vm.toggleDashboard(true) },
+                        onOpenAgents = { vm.toggleAgents(true) },
                         onCorrect = { id, text -> vm.recordCorrection(id, text) },
                         onSelectModel = { vm.selectModel(it) },
                         onSelectCloudModel = { vm.selectCloudModel(it) },
