@@ -201,18 +201,19 @@ def find_download_button(root):
     Qwen3 0.6B label's position and choose the clickable 'تحميل'
     button nearest below it.
     """
-    label = find_node(root, "Qwen3.5")
+    label = find_node(root, "Qwen3.5", "Qwen", "النموذج")
+    texts = [n.get("text") for n in root.iter() if n.get("text")]
+    log(f"model screen texts: {texts[:30]}")
     if label is None:
-        return None
+        label = find_node(root, "تحميل")
     _, ly = node_center(label)
     best = None
     best_dy = None
     for node in root.iter("node"):
         hay = (node.get("text") or "") + "\n" + (node.get("content-desc") or "")
-        if "تحميل" not in hay:
+        if "تحميل" not in hay and "Download" not in hay:
             continue
-        if node.get("clickable") != "true":
-            continue
+        # clickable check relaxed: Compose buttons may report false
         _, by = node_center(node)
         dy = by - ly
         if dy < 0:
