@@ -597,6 +597,14 @@ def main():
     if dl is None:
         fail("Download button for the default model (Qwen3.5-4B) not found on the model screen")
     tap_node(dl)
+    time.sleep(5)
+    root = dump_ui()
+    texts = [n.get("text") for n in root.iter() if n.get("text")]
+    log(f"after download tap texts: {texts[:20]}")
+    confirm = find_node(root, "تأكيد", "ابدأ التحميل", "تحميل الآن", "موافق", "Confirm")
+    if confirm is not None:
+        tap_node(confirm)
+        time.sleep(5)
     log("download started, polling for the model file...")
     deadline = time.time() + DOWNLOAD_TIMEOUT_S
     size = 0
