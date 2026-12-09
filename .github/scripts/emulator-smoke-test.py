@@ -599,6 +599,12 @@ def main():
     if dl is None:
         fail("Download button for the default model (Qwen3.5-4B) not found on the model screen")
     for _try in range(4):
+        adb("shell", "input", "swipe", "540", "1800", "540", "900", "300", timeout=30)
+        time.sleep(2)
+        root = dump_ui()
+        dl2 = find_download_button(root)
+        if dl2 is not None:
+            dl = dl2
         tap_node(dl)
         time.sleep(5)
         root = dump_ui()
