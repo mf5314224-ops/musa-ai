@@ -550,9 +550,20 @@ def main():
     time.sleep(8)
     screencap(args.out_dir, "01-launched.png")
 
+    # Onboarding tap-through (language/welcome screens added after
+    # this script): tap Next/التالي/ابدأ until the model screen shows.
     root = dump_ui()
+    for _ in range(10):
+        if find_node(root, "Qwen3", "تحميل", "النموذج") is not None:
+            break
+        nxt = find_node(root, "Next", "التالي", "ابدأ", "Get started", "العربية")
+        if nxt is None:
+            break
+        tap_node(nxt)
+        time.sleep(3)
+        root = dump_ui()
     if find_node(root, "Qwen3", "تحميل", "النموذج") is None:
-        fail("model screen did not appear after launch (no Qwen3/download text in UI dump)")
+        fail("model screen did not appear after onboarding tap-through")
     log("model screen visible")
 
     dl = find_download_button(root)
