@@ -130,19 +130,25 @@ fun ModelPickerSheet(
             // activates cloud chat with that id; the local model stays
             // selected underneath. The Live voice model never appears
             // here — it is voice-only, never text chat.
-            if (state.geminiKey.isNotBlank()) {
+            if (state.geminiKey.isNotBlank() || state.openRouterKey.isNotBlank() ||
+                state.groqKey.isNotBlank()
+            ) {
                 Text(
-                    text = "نماذج Gemini السحابية",
+                    text = "النماذج السحابية المجانية",
                     style = MaterialTheme.typography.titleMedium
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "رد واحد غير متدفق — يصل كاملاً دفعة واحدة. تُرسل الرسائل إلى Gemini بعد إخفاء البيانات الحساسة على جهازك.",
+                    text = "كلها مجانية بحدود استخدام. رد واحد غير متدفق — يصل كاملاً دفعة واحدة. تُرسل الرسائل إلى مزوّد النموذج بعد إخفاء البيانات الحساسة على جهازك.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                for (cloudModel in CloudModels.textChatModels(hasApiKey = true)) {
+                for (cloudModel in CloudModels.availableModels(
+                    hasGeminiKey = state.geminiKey.isNotBlank(),
+                    hasOpenRouterKey = state.openRouterKey.isNotBlank(),
+                    hasGroqKey = state.groqKey.isNotBlank()
+                )) {
                     val cloudSelected = state.cloudEnabled &&
                         state.selectedCloudModelId == cloudModel.id
                     Row(
@@ -177,7 +183,7 @@ fun ModelPickerSheet(
                                 style = MaterialTheme.typography.bodyLarge
                             )
                             Text(
-                                text = "سحابي • يحتاج إنترنت ومفتاح Gemini",
+                                text = "${cloudModel.freeLabel} • سحابي • ${cloudModel.provider.displayName} • ${cloudModel.description}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -194,7 +200,7 @@ fun ModelPickerSheet(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "الوضع السحابي مفعّل: تُرسل الرسائل إلى Gemini بعد إخفاء " +
+                            text = "الوضع السحابي مفعّل: تُرسل الرسائل إلى مزوّد النموذج بعد إخفاء " +
                                 "البيانات الحساسة على جهازك.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -206,7 +212,7 @@ fun ModelPickerSheet(
                     onDismiss()
                     onOpenSettings()
                 }) {
-                    Text("تفعيل Gemini السحابي من الإعدادات")
+                    Text("تفعيل النماذج السحابية المجانية من الإعدادات")
                 }
             }
 
