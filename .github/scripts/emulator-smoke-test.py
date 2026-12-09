@@ -658,13 +658,11 @@ def main():
 
     # Back to the chat UI: dismiss the picker sheet, then look for the
     # message textbox. The sheet may already be gone; try Back once.
-    adb("shell", "input", "keyevent", "4", timeout=30)
-    time.sleep(3)
     root = dump_ui()
     box = find_node(root, "اكتب رسالتك")
-    if box is None:
-        adb("shell", "input", "keyevent", "4", timeout=30)
-        time.sleep(3)
+    if box is None and find_node(root, "Gallery", "Phone") is not None:
+        adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1", timeout=60)
+        time.sleep(8)
         root = dump_ui()
         box = find_node(root, "اكتب رسالتك")
     if box is None:
