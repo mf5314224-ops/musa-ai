@@ -668,6 +668,15 @@ def main():
         root = dump_ui()
         box = find_node(root, "اكتب رسالتك")
     if box is None:
+        start = find_node(root, "تفعيل Gemini والبدء", "ابدأ المحادثة")
+        if start is not None:
+            tap_node(start)
+            time.sleep(5)
+            root = dump_ui()
+            box = find_node(root, "اكتب رسالتك")
+    if box is None:
+        texts = [n.get("text") for n in root.iter() if n.get("text")] if root is not None else []
+        log(f"chat screen texts: {texts[:20]}")
         fail("chat UI did not appear (no message textbox in UI dump)")
     log("chat UI visible")
 
