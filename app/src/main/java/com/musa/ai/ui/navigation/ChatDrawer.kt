@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +53,7 @@ fun ChatDrawer(
     onOpenDashboard: () -> Unit,
     onOpenAgents: () -> Unit = {},
     onOpenDebate: () -> Unit = {},
+    onOpenLiveWindow: () -> Unit = {},
     onPhoneControl: () -> Unit,
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
@@ -121,6 +123,12 @@ fun ChatDrawer(
             selected = false,
             onClick = { onClose(); onOpenDebate() },
             icon = { Icon(Icons.Filled.Forum, contentDescription = null) }
+        )
+        NavigationDrawerItem(
+            label = { Text("النافذة الحية") },
+            selected = false,
+            onClick = { onClose(); onOpenLiveWindow() },
+            icon = { Icon(Icons.Filled.LiveTv, contentDescription = null) }
         )
         NavigationDrawerItem(
             label = { Text("التحكم في الهاتف") },
