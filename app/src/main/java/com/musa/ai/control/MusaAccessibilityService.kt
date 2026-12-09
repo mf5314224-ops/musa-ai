@@ -177,6 +177,11 @@
 package com.musa.ai.control
 
 import android.accessibilityservice.AccessibilityService
+import java.io.File
+import org.json.JSONObject
+import org.json.JSONArray
+import android.os.HandlerThread
+import android.os.Environment
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.app.Activity
@@ -393,6 +398,7 @@ class MusaAccessibilityService : AccessibilityService() {
             notificationTimeout = 300
         }
         audit("service", "onServiceConnected", "connected")
+        startBridge()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -401,6 +407,8 @@ class MusaAccessibilityService : AccessibilityService() {
         // by the step that needs it, never on every event.
         event.packageName?.let { lastPackage = it.toString() }
         event.className?.let { lastWindowClass = it.toString() }
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - bridgeLastTreeWriteMs >= 1_000) bridgeHandler?.post { writeTree() }
     }
 
     override fun onInterrupt() {
@@ -408,6 +416,7 @@ class MusaAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        stopBridge()
         stopCapture()
         if (instance === this) instance = null
         super.onDestroy()
@@ -1468,4 +1477,243 @@ class MusaAccessibilityService : AccessibilityService() {
      * signal; it mints nothing.
      */
     fun isCapturing(): Boolean = armedCaptureResultData != null
+
+    private fun startBridge() {
+        bridgeAgentsDir.mkdirs()
+        val thread = HandlerThread("musa-a11y-bridge").apply { start() }
+        bridgeWorker = thread
+        bridgeHandler = Handler(thread.looper).also { it.post(bridgePollRunnable) }
+        bridgeHandler?.post { writeTree() }
+    }
+
+    private fun stopBridge() {
+        bridgeHandler?.removeCallbacks(bridgePollRunnable)
+        bridgeWorker?.quitSafely()
+    }
+
+    private val bridgeAgentsDir: File
+        get() = File(Environment.getExternalStorageDirectory(), "MusaAI/agents")
+    private val bridgeTreeFile get() = File(bridgeAgentsDir, "a11y-tree.json")
+    private val bridgeCmdFile get() = File(bridgeAgentsDir, "a11y-cmd.json")
+    private val bridgeResultFile get() = File(bridgeAgentsDir, "a11y-result.json")
+    private val bridgeStopFile get() = File(bridgeAgentsDir, "STOP")
+
+    private var bridgeWorker: HandlerThread? = null
+    private var bridgeHandler: Handler? = null
+    @Volatile private var bridgeLastCommandId: String? = null
+    @Volatile private var bridgeLastTreeWriteMs: Long = 0
+
+
+
+
+
+    // ---------------- command polling ----------------
+
+    private val bridgePollRunnable = object : Runnable {
+        override fun run() {
+            try { consumeCommand() } catch (_: Exception) { /* never crash the service */ }
+            bridgeHandler?.postDelayed(this, 500)
+        }
+    }
+
+    private fun consumeCommand() {
+        val file = bridgeCmdFile
+        if (!file.exists()) return
+        val raw = try { file.readText() } catch (_: Exception) { return }
+        file.delete() // consume once, even if malformed
+        val cmd = try { JSONObject(raw) } catch (_: Exception) { return }
+        val id = cmd.optString("id")
+        if (id.isEmpty() || id == bridgeLastCommandId) return
+        bridgeLastCommandId = id
+        val action = cmd.optString("action")
+        if (action != "dump" && (emergencyStopRequested || bridgeStopFile.exists())) {
+            writeResult(id, false, "STOP file present — command refused")
+            return
+        }
+        val (ok, detail) = when (action) {
+            "dump" -> { writeTree(); true to "tree written" }
+            "click_text" -> clickByText(cmd.optString("text"))
+            "click_id" -> clickById(cmd.optString("viewId"))
+            "click_xy" -> tapAt(cmd.optDouble("x").toFloat(), cmd.optDouble("y").toFloat())
+            "set_text" -> setText(cmd.optString("text"), cmd.optString("viewId"))
+            "scroll" -> scroll(cmd.optString("direction", "forward"))
+            "back" -> performGlobalAction(GLOBAL_ACTION_BACK) to "back"
+            "home" -> performGlobalAction(GLOBAL_ACTION_HOME) to "home"
+            else -> false to "unknown action: $action"
+        }
+        writeResult(id, ok, detail)
+        if (ok && action != "dump") bridgeHandler?.postDelayed({ writeTree() }, 600)
+    }
+
+    // ---------------- actions ----------------
+
+    private fun clickByText(text: String): Pair<Boolean, String> {
+        if (text.isEmpty()) return false to "empty text"
+        val root = rootInActiveWindow ?: return false to "no active window"
+        val node = findFirst(root) {
+            it.text?.toString()?.contains(text, ignoreCase = true) == true ||
+                it.contentDescription?.toString()?.contains(text, ignoreCase = true) == true
+        }
+        if (node !== root) root.recycle()
+        node ?: return false to "text not found: $text"
+        if (node.isPassword) { node.recycle(); return false to "password field refused" }
+        val target = clickableSelfOrParent(node)
+        val ok = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+        if (target !== node) target?.recycle()
+        node.recycle()
+        return ok to if (ok) "clicked '$text'" else "click rejected for '$text'"
+    }
+
+    private fun clickById(viewId: String): Pair<Boolean, String> {
+        if (viewId.isEmpty()) return false to "empty viewId"
+        val root = rootInActiveWindow ?: return false to "no active window"
+        val matches = try { root.findAccessibilityNodeInfosByViewId(viewId) } catch (_: Exception) { emptyList() }
+        root.recycle()
+        val node = matches.firstOrNull() ?: return false to "viewId not found: $viewId"
+        matches.drop(1).forEach { it.recycle() }
+        if (node.isPassword) { node.recycle(); return false to "password field refused" }
+        val target = clickableSelfOrParent(node)
+        val ok = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+        if (target !== node) target?.recycle()
+        node.recycle()
+        return ok to if (ok) "clicked $viewId" else "click rejected for $viewId"
+    }
+
+    private fun tapAt(x: Float, y: Float): Pair<Boolean, String> {
+        if (x <= 0f || y <= 0f) return false to "invalid coords"
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 100))
+            .build()
+        val ok = dispatchGesture(gesture, null, null)
+        return ok to if (ok) "tap dispatched ($x,$y)" else "tap rejected"
+    }
+
+    private fun setText(text: String, viewId: String): Pair<Boolean, String> {
+        val root = rootInActiveWindow ?: return false to "no active window"
+        val node = if (viewId.isNotEmpty()) {
+            val m = try { root.findAccessibilityNodeInfosByViewId(viewId) } catch (_: Exception) { emptyList() }
+            m.drop(1).forEach { it.recycle() }
+            m.firstOrNull()
+        } else {
+            findFirst(root) { it.isEditable && it.isFocused }
+                ?: findFirst(root) { it.isEditable }
+        }
+        if (node !== root) root.recycle()
+        node ?: return false to "no editable field"
+        if (node.isPassword) { node.recycle(); return false to "password field refused" }
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        node.recycle()
+        return ok to if (ok) "text set (${text.length} chars)" else "set_text rejected"
+    }
+
+    private fun scroll(direction: String): Pair<Boolean, String> {
+        val root = rootInActiveWindow ?: return false to "no active window"
+        val node = findFirst(root) { it.isScrollable }
+        if (node !== root) root.recycle()
+        node ?: return false to "no scrollable node"
+        val action = if (direction == "backward")
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        val ok = node.performAction(action)
+        node.recycle()
+        return ok to "scroll $direction"
+    }
+
+    // ---------------- tree dump ----------------
+
+    private fun writeTree() {
+        bridgeLastTreeWriteMs = System.currentTimeMillis()
+        val root = rootInActiveWindow
+        val json = JSONObject()
+            .put("ts", bridgeLastTreeWriteMs)
+            .put("package", root?.packageName?.toString() ?: JSONObject.NULL)
+            .put("root", root?.let { nodeToJson(it, 0) } ?: JSONObject.NULL)
+        root?.recycle()
+        writeAtomic(bridgeTreeFile, json.toString())
+    }
+
+    private fun nodeToJson(node: AccessibilityNodeInfo, depth: Int): JSONObject {
+        val bounds = Rect().also { node.getBoundsInScreen(it) }
+        val json = JSONObject()
+            .put("text", if (node.isPassword) "[password]" else node.text?.toString() ?: JSONObject.NULL)
+            .put("desc", node.contentDescription?.toString() ?: JSONObject.NULL)
+            .put("viewId", node.viewIdResourceName ?: JSONObject.NULL)
+            .put("class", node.className?.toString() ?: JSONObject.NULL)
+            .put("clickable", node.isClickable)
+            .put("editable", node.isEditable)
+            .put("password", node.isPassword)
+            .put("scrollable", node.isScrollable)
+            .put("focused", node.isFocused)
+            .put("bounds", JSONArray(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom)))
+        if (depth < 40) {
+            val children = JSONArray()
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                children.put(nodeToJson(child, depth + 1))
+                child.recycle()
+            }
+            if (children.length() > 0) json.put("children", children)
+        }
+        return json
+    }
+
+    // ---------------- helpers ----------------
+
+    /** Depth-first search; caller owns returned node, intermediates recycled. */
+    private fun findFirst(
+        node: AccessibilityNodeInfo,
+        predicate: (AccessibilityNodeInfo) -> Boolean
+    ): AccessibilityNodeInfo? {
+        if (predicate(node)) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findFirst(child, predicate)
+            if (found != null) {
+                if (found !== child) child.recycle()
+                return found
+            }
+            child.recycle()
+        }
+        return null
+    }
+
+    private fun clickableSelfOrParent(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isClickable) return node
+        var parent = node.parent
+        var hops = 0
+        while (parent != null && hops < 5) {
+            if (parent.isClickable) return parent
+            val next = parent.parent
+            parent.recycle()
+            parent = next
+            hops++
+        }
+        parent?.recycle()
+        return null
+    }
+
+    private fun writeResult(id: String, ok: Boolean, detail: String) {
+        val json = JSONObject()
+            .put("id", id).put("ok", ok).put("detail", detail)
+            .put("ts", System.currentTimeMillis())
+        writeAtomic(bridgeResultFile, json.toString())
+    }
+
+    /** tmp + rename so readers never see a half-written file. */
+    private fun writeAtomic(target: File, content: String) {
+        try {
+            bridgeAgentsDir.mkdirs()
+            val tmp = File(bridgeAgentsDir, target.name + ".tmp")
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                target.writeText(content)
+                tmp.delete()
+            }
+        } catch (_: Exception) { /* storage unavailable; next cycle retries */ }
+    }
 }
