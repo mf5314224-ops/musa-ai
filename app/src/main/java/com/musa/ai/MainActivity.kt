@@ -122,6 +122,9 @@ fun MusaApp() {
                         onBackendChange = { vm.setBackend(it) },
                         onThinkingChange = { vm.setThinking(it) },
                         onCloudChange = { enabled, key -> vm.setCloud(enabled, key) },
+                        onProviderKeyChange = { provider, key ->
+                            vm.setProviderKey(provider, key)
+                        },
                         onHfTokenChange = { vm.setHfToken(it) },
                         onDarkModeChange = { vm.setDarkMode(it) }
                     )

@@ -82,9 +82,14 @@ class MusaApplication : Application() {
                 application = this,
                 config = DebateConfig(
                     middlemanBaseUrl = "", // unused in in-app mode
+                    // Debate critic is Gemini-only: a selected
+                    // OpenRouter/Groq chat model must not leak in here.
                     geminiModel = prefs.getString(
                         "selected_cloud_model", CloudModels.DEFAULT_ID
-                    ) ?: CloudModels.DEFAULT_ID,
+                    )?.takeIf {
+                        CloudModels.byId(it)?.provider ==
+                            com.musa.ai.cloud.CloudProvider.GEMINI
+                    } ?: CloudModels.DEFAULT_ID,
                     // Second slot is the local model in in-app mode.
                     chatGptModel = prefs.getString(
                         "selected_model", ModelCatalog.DEFAULT.id

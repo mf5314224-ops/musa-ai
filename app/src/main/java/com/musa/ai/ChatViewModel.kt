@@ -21,7 +21,9 @@ import com.musa.ai.cloud.CloudCallOutcome
 import com.musa.ai.cloud.CloudError
 import com.musa.ai.cloud.CloudModelClient
 import com.musa.ai.cloud.CloudModels
+import com.musa.ai.cloud.CloudProvider
 import com.musa.ai.cloud.GeminiCloudModelClient
+import com.musa.ai.cloud.OpenAiCompatibleCloudClient
 import com.musa.ai.data.AgentLedger
 import com.musa.ai.data.ChatHistoryStore
 import com.musa.ai.memory.ChecklistUiItem
@@ -138,6 +140,8 @@ data class ChatUiState(
     val thinkingEnabled: Boolean = false,
     val cloudEnabled: Boolean = false,
     val geminiKey: String = "",
+    val openRouterKey: String = "",
+    val groqKey: String = "",
     /**
      * C-033 — the cloud model used when cloud chat runs. This is
      * SEPARATE from [selectedModel] (the on-device model): picking a
@@ -267,6 +271,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             thinkingEnabled = prefs.getBoolean("thinking", false),
             cloudEnabled = prefs.getBoolean("cloud_enabled", false),
             geminiKey = prefs.getString("gemini_key", "") ?: "",
+            openRouterKey = prefs.getString("openrouter_key", "") ?: "",
+            groqKey = prefs.getString("groq_key", "") ?: "",
             // C-033 — a stored id outside the registry (e.g. the
             // voice-only Live model, or a typo) falls back to the default.
             selectedCloudModelId = prefs.getString("selected_cloud_model", CloudModels.DEFAULT_ID)
@@ -562,6 +568,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) markEnteredChat()
     }
 
+    /** Store a provider key (OpenRouter/Groq). Keys live only in private prefs. */
+    fun setProviderKey(provider: CloudProvider, key: String) {
+        prefs.edit().putString(provider.keyPref, key).apply()
+        _ui.update {
+            when (provider) {
+                CloudProvider.GEMINI -> it.copy(geminiKey = key)
+                CloudProvider.OPENROUTER -> it.copy(openRouterKey = key)
+                CloudProvider.GROQ -> it.copy(groqKey = key)
+            }
+        }
+    }
+
+    /** The stored key for the provider that serves [modelId] ("" when none). */
+    private fun keyForModel(modelId: String): String {
+        val state = _ui.value
+        return when (CloudModels.byId(modelId)?.provider) {
+            CloudProvider.OPENROUTER -> state.openRouterKey
+            CloudProvider.GROQ -> state.groqKey
+            else -> state.geminiKey
+        }
+    }
+
     /**
      * C-033 — the cloud transport (a plain property, NOT a constructor
      * parameter: AndroidViewModelFactory only knows the (Application)
@@ -570,6 +598,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * isolation with an injected fake transport.
      */
     private val cloudClient: CloudModelClient = GeminiCloudModelClient()
+    private val openAiCloudClient: CloudModelClient = OpenAiCompatibleCloudClient()
 
     /**
      * C-033 — pick a cloud text-chat model (from the model picker).
@@ -585,7 +614,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun selectCloudModel(modelId: String) {
         if (!CloudModels.isTextChatModel(modelId)) return
         prefs.edit().putString("selected_cloud_model", modelId).apply()
-        val hasKey = _ui.value.geminiKey.isNotBlank()
+        val hasKey = keyForModel(modelId).isNotBlank()
         _ui.update {
             it.copy(
                 selectedCloudModelId = modelId,
@@ -1300,8 +1329,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // C-033 — NO silent fallback: cloud was chosen but there is
             // no key. Say so plainly, keep the local model selected, and
             // do not generate anything on-device for this turn.
-            if (state.geminiKey.isBlank()) {
-                val notice = CloudError.MissingKey.userMessage
+            val providerKey = when (CloudModels.byId(modelId)?.provider) {
+                CloudProvider.OPENROUTER -> state.openRouterKey
+                CloudProvider.GROQ -> state.groqKey
+                else -> state.geminiKey
+            }
+            if (providerKey.isBlank()) {
+                val notice = CloudModels.missingKeyMessage(
+                    CloudModels.byId(modelId)?.provider ?: CloudProvider.GEMINI
+                )
                 val done = modelMsg.copy(
                     text = notice,
                     isStreaming = false,
@@ -1334,8 +1370,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // arrives in a single response; the outcome carries the
             // classified error (if any) plus model id + elapsed + attempts
             // for the trace. The key travels only in this call.
-            when (val outcome = cloudClient.generate(
-                state.geminiKey, modelId, promptRedaction.text, safeHistory
+            val client = if (CloudModels.byId(modelId)?.provider == CloudProvider.GEMINI ||
+                CloudModels.byId(modelId) == null
+            ) cloudClient else openAiCloudClient
+            when (val outcome = client.generate(
+                providerKey, modelId, promptRedaction.text, safeHistory
             )) {
                 is CloudCallOutcome.Success -> {
                     val elapsed = outcome.elapsedMs

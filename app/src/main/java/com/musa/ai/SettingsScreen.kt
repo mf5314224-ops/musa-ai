@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.musa.ai.cloud.CloudProvider
 import com.musa.ai.debate.DebateWindowDurationSection
 import com.musa.ai.debate.DebateWindowPreference
 
@@ -64,11 +65,14 @@ fun SettingsScreen(
     onBackendChange: (BackendChoice) -> Unit,
     onThinkingChange: (Boolean) -> Unit,
     onCloudChange: (Boolean, String) -> Unit,
+    onProviderKeyChange: (CloudProvider, String) -> Unit = { _, _ -> },
     onHfTokenChange: (String) -> Unit,
     // Fix 4 — dark-mode preference (default {} keeps test call sites compiling).
     onDarkModeChange: (DarkModePreference) -> Unit = {}
 ) {
     var geminiKeyDraft by remember(state.geminiKey) { mutableStateOf(state.geminiKey) }
+    var openRouterKeyDraft by remember(state.openRouterKey) { mutableStateOf(state.openRouterKey) }
+    var groqKeyDraft by remember(state.groqKey) { mutableStateOf(state.groqKey) }
     var hfTokenDraft by remember(state.hfToken) { mutableStateOf(state.hfToken) }
     // §4a — system Back from Settings returns to chat (belt-and-braces
     // alongside the MusaApp-level handler in MainActivity).
@@ -336,9 +340,9 @@ fun SettingsScreen(
             }
 
             Divider(modifier = Modifier.padding(vertical = 16.dp))
-            SectionTitle("سحابة Gemini (اختياري)")
+            SectionTitle("النماذج السحابية المجانية (اختياري)")
             Text(
-                text = "للأسئلة الصعبة: يرسلها إلى Gemini المجاني بدل النموذج الصغير. المفتاح يُحفظ على هاتفك فقط.",
+                text = "نماذج مجانية سريعة من Gemini وOpenRouter وGroq بدل النموذج الصغير. كلها مجانية بحدود استخدام، ومفيش دفع ولا محفظة. المفاتيح تُحفظ على هاتفك فقط.",
                 fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -347,6 +351,30 @@ fun SettingsScreen(
                 value = geminiKeyDraft,
                 onValueChange = { geminiKeyDraft = it },
                 label = { Text("مفتاح Gemini API") },
+                placeholder = { Text("الصقه هنا (اختياري)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = openRouterKeyDraft,
+                onValueChange = {
+                    openRouterKeyDraft = it
+                    onProviderKeyChange(CloudProvider.OPENROUTER, it)
+                },
+                label = { Text("مفتاح OpenRouter API (مجاني)") },
+                placeholder = { Text("الصقه هنا (اختياري)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = groqKeyDraft,
+                onValueChange = {
+                    groqKeyDraft = it
+                    onProviderKeyChange(CloudProvider.GROQ, it)
+                },
+                label = { Text("مفتاح Groq API (مجاني)") },
                 placeholder = { Text("الصقه هنا (اختياري)") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
@@ -365,7 +393,8 @@ fun SettingsScreen(
                 Switch(
                     checked = state.cloudEnabled,
                     onCheckedChange = { onCloudChange(it, geminiKeyDraft) },
-                    enabled = geminiKeyDraft.isNotBlank()
+                    enabled = geminiKeyDraft.isNotBlank() ||
+                        openRouterKeyDraft.isNotBlank() || groqKeyDraft.isNotBlank()
                 )
             }
 
