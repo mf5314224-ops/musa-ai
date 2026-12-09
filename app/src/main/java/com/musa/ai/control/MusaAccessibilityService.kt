@@ -176,6 +176,8 @@
 
 package com.musa.ai.control
 
+import android.graphics.Rect
+
 import android.accessibilityservice.AccessibilityService
 import java.io.File
 import org.json.JSONObject
@@ -1534,7 +1536,7 @@ class MusaAccessibilityService : AccessibilityService() {
             "dump" -> { writeTree(); true to "tree written" }
             "click_text" -> clickByText(cmd.optString("text"))
             "click_id" -> clickById(cmd.optString("viewId"))
-            "click_xy" -> tapAt(cmd.optDouble("x").toFloat(), cmd.optDouble("y").toFloat())
+            "click_xy" -> bridgeTapAt(cmd.optDouble("x").toFloat(), cmd.optDouble("y").toFloat())
             "set_text" -> setText(cmd.optString("text"), cmd.optString("viewId"))
             "scroll" -> scroll(cmd.optString("direction", "forward"))
             "back" -> performGlobalAction(GLOBAL_ACTION_BACK) to "back"
@@ -1579,7 +1581,7 @@ class MusaAccessibilityService : AccessibilityService() {
         return ok to if (ok) "clicked $viewId" else "click rejected for $viewId"
     }
 
-    private fun tapAt(x: Float, y: Float): Pair<Boolean, String> {
+    private fun bridgeTapAt(x: Float, y: Float): Pair<Boolean, String> {
         if (x <= 0f || y <= 0f) return false to "invalid coords"
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
