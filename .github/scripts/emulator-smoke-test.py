@@ -54,7 +54,7 @@ MODEL_PART_FILE = MODEL_FILE + ".part"
 # The old 326,000,000 (~95%) threshold was wrong: a short file must
 # never be renamed to the finished model. Exact size required.
 MODEL_MIN_BYTES = 2_754_166_784
-DOWNLOAD_TIMEOUT_S = 600
+DOWNLOAD_TIMEOUT_S = 240
 GENERATION_TIMEOUT_S = 150
 CLOUD_ERROR_TIMEOUT_S = 150
 PAUSE_AT_BYTES = 5_000_000  # pause the download once the .part is this big
@@ -244,7 +244,17 @@ def model_file_size():
 
 
 def part_file_size():
-    return remote_file_size(MODEL_PART_FILE)
+    # Any .part in models dir (whichever model download started)
+    r = adb("shell", "run-as", PKG, "ls", "-l", "files/models/", timeout=30)
+    best = 0
+    for line in r.stdout.splitlines():
+        if ".part" in line:
+            parts = line.split()
+            try:
+                best = max(best, int(parts[4]))
+            except (IndexError, ValueError):
+                pass
+    return best or remote_file_size(MODEL_PART_FILE)
 
 
 def wait_for_text(needles, timeout_s, poll_s=10):
