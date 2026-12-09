@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Round 7 — accessibility config for the agent file bridge.
+     Destination: app/src/main/res/xml/accessibility_service_config.xml
+     NOTE: the service also sets these programmatically in
+     onServiceConnected(); keep both in sync. canPerformGestures is
+     required for click_xy (dispatchGesture). No
+     flagIncludeNotImportantViews (tree inflation, council Round 1). -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/a11y_service_description"
+    android:notificationTimeout="300" />
