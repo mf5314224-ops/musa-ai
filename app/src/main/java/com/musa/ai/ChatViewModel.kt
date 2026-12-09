@@ -158,6 +158,7 @@ data class ChatUiState(
     val showVoice: Boolean = false,
     val showDashboard: Boolean = false,
     val showAgents: Boolean = false,
+    val showDebate: Boolean = false,
     val metricsSnapshot: MetricsSnapshot? = null,
     val benchmarkResults: List<BenchmarkResult> = emptyList(),
     val benchmarkRunning: Boolean = false,
@@ -424,6 +425,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleAgents(show: Boolean) {
         _ui.update { it.copy(showAgents = show) }
+    }
+
+    fun toggleDebate(show: Boolean) {
+        _ui.update { it.copy(showDebate = show) }
     }
 
     /** Phase 3.0 — reload the metrics snapshot from the ledger. */
