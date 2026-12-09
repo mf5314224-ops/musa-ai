@@ -64,7 +64,75 @@ object ModelCatalog {
         thinkingCapable = false
     )
 
-    val ALL: List<ModelInfo> = listOf(QWEN_06B, QWEN_17B, GEMMA4_E2B)
+
+    // Round 7 (2026-12-09, Mahmoud order): smartest open models first.
+    // Intelligence is the top priority; size is not a constraint.
+    val QWEN35_9B = ModelInfo(
+        id = "qwen3.5-9b",
+        displayName = "Qwen3.5 9B — الأذكى",
+        fileName = "Qwen3.5-9B_mixed_int4.litertlm",
+        url = "https://huggingface.co/litert-community/Qwen3.5-9B/resolve/main/Qwen3.5-9B_mixed_int4.litertlm",
+        sizeBytes = 6060425216L,
+        sizeLabel = "6.1 جيجا",
+        speedNote = "أبطأ — الأذكى على الجهاز",
+        description = "أقوى نموذج مفتوح يشغّله التليفون. للمهام الصعبة والمناظرة.",
+        requiresToken = false,
+        thinkingCapable = true
+    )
+
+    val GEMMA4_E4B = ModelInfo(
+        id = "gemma4-e4b",
+        displayName = "Gemma 4 E4B — جودة عالية",
+        fileName = "gemma-4-E4B-it.litertlm",
+        url = "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm",
+        sizeBytes = 3659530240L,
+        sizeLabel = "3.7 جيجا",
+        speedNote = "جودة عالية — نص وصورة وصوت",
+        description = "نموذج جوجل الأقوى للهواتف. يحتاج قبول رخصة Gemma وتوكن مجاني.",
+        requiresToken = true,
+        thinkingCapable = false
+    )
+
+    val QWEN35_4B = ModelInfo(
+        id = "qwen3.5-4b",
+        displayName = "Qwen3.5 4B — ذكي وسريع",
+        fileName = "Qwen3.5-4B_mixed_int4.litertlm",
+        url = "https://huggingface.co/litert-community/Qwen3.5-4B/resolve/main/Qwen3.5-4B_mixed_int4.litertlm",
+        sizeBytes = 2754166784L,
+        sizeLabel = "2.8 جيجا",
+        speedNote = "توازن ذكاء وسرعة",
+        description = "أقوى نموذج صغير متوازن. الافتراضي اليومي.",
+        requiresToken = false,
+        thinkingCapable = true
+    )
+
+    val PHI4_MINI = ModelInfo(
+        id = "phi-4-mini",
+        displayName = "Phi-4 mini — منطق ورياضيات",
+        fileName = "Phi-4-mini-instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+        url = "https://huggingface.co/litert-community/Phi-4-mini-instruct/resolve/main/Phi-4-mini-instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+        sizeBytes = 3910090752L,
+        sizeLabel = "3.9 جيجا",
+        speedNote = "قوي في المنطق والكود",
+        description = "نموذج مايكروسوفت. ممتاز في الرياضيات والاستدلال.",
+        requiresToken = false,
+        thinkingCapable = false
+    )
+
+    val QWEN3_4B = ModelInfo(
+        id = "qwen3-4b",
+        displayName = "Qwen3 4B — تفكير عميق",
+        fileName = "qwen3_4b_mixed_int4.litertlm",
+        url = "https://huggingface.co/litert-community/Qwen3-4B/resolve/main/qwen3_4b_mixed_int4.litertlm",
+        sizeBytes = 2272935936L,
+        sizeLabel = "2.3 جيجا",
+        speedNote = "وضع تفكير للأسئلة الصعبة",
+        description = "يفكر قبل الإجابة على الأسئلة المعقدة.",
+        requiresToken = false,
+        thinkingCapable = true
+    )
+
+    val ALL: List<ModelInfo> = listOf(QWEN35_9B, GEMMA4_E4B, QWEN35_4B, PHI4_MINI, QWEN3_4B)
 
     /**
      * C-038 (C-033 follow-up) — the seven PLACEHOLDER entries from
@@ -101,7 +169,7 @@ object ModelCatalog {
      */
     fun isOfferableInPicker(id: String): Boolean = id !in PLACEHOLDER_IDS
 
-    val DEFAULT: ModelInfo = QWEN_06B
+    val DEFAULT: ModelInfo = QWEN35_4B
 
     fun byId(id: String): ModelInfo = ALL.firstOrNull { it.id == id } ?: DEFAULT
 }
