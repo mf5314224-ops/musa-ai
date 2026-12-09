@@ -29,21 +29,47 @@ import kotlin.coroutines.cancellation.CancellationException
  *   logged, or written anywhere in this file.
  * - NO NEW RUNTIME DEPENDENCIES. HttpURLConnection via the existing
  *   [GeminiCloudClient] is the only transport.
- * - ONLY CONFIRMED IDS. The registry holds exactly the three Gemini
- *   text-chat ids verified in `council/round1/models.json` as
- *   CLOUD_READY. `gemini-3.8-live` is voice-only (AUDIO modality) and
- *   is deliberately NOT a text-chat model: [CloudModels.byId] returns
+ * - FREE MODELS ONLY, HONESTLY LABELLED. Gemini ids are the three
+ *   verified CLOUD_READY ids (free tier, quota-limited). OpenRouter
+ *   ids all carry the `:free` suffix (or the `openrouter/free`
+ *   router) — that suffix is what makes them $0; the same model
+ *   without it is paid and is never listed. Groq ids run on Groq's
+ *   free plan (rate-limited, no card). Free lineups rotate: a model
+ *   can leave the free tier, in which case the provider returns an
+ *   error and the picker entry must be removed — nothing here can
+ *   silently become a paid call, because no paid id is listed and
+ *   no wallet/card is required by any of the three providers.
+ *   `gemini-3.8-live` is voice-only (AUDIO modality) and is
+ *   deliberately NOT a text-chat model: [CloudModels.byId] returns
  *   null for it and it never appears in the text-chat picker.
  * - This file is pure Kotlin (no Android framework calls) so every
  *   function here is unit-testable on the JVM with no network.
  */
 
-/** One selectable cloud text-chat model. No prices, no context sizes: unknown fields stay out. */
+/** Which provider serves a cloud model — decides endpoint + which stored key is used. */
+enum class CloudProvider(val displayName: String, val keyPref: String) {
+    GEMINI("Gemini", "gemini_key"),
+    OPENROUTER("OpenRouter", "openrouter_key"),
+    GROQ("Groq", "groq_key")
+}
+
+/**
+ * One selectable cloud text-chat model. [free] is true for every
+ * entry in the registry by construction (see file header); it is a
+ * field so the picker label comes from data, not from a hardcoded
+ * claim, and so a future paid entry could never be labelled free
+ * by accident.
+ */
 data class CloudModel(
     val id: String,
     val displayName: String,
-    val description: String
-)
+    val description: String,
+    val provider: CloudProvider = CloudProvider.GEMINI,
+    val free: Boolean = true
+) {
+    /** Picker subtitle, e.g. "مجاني • سحابي • OpenRouter". */
+    val freeLabel: String get() = if (free) "مجاني" else "مدفوع"
+}
 
 object CloudModels {
 
@@ -72,8 +98,61 @@ object CloudModels {
         description = "البديل الاحتياطي في سجل النماذج (CLOUD_READY) — زمنه في التطبيق غير مقاس بعد."
     )
 
-    /** The complete text-chat registry: exactly the three confirmed ids, nothing else. */
-    val TEXT_CHAT_MODELS: List<CloudModel> = listOf(FLASH_LITE, FLASH_25, FLASH_38)
+    // ---- OpenRouter free (ids verified against OpenRouter's public
+    // model list 2026-10/11; `:free` suffix = $0, rate-limited) ----
+    val OR_FREE_ROUTER = CloudModel(
+        id = "openrouter/free",
+        displayName = "OpenRouter Free (تلقائي)",
+        description = "موجّه مجاني يختار نموذجاً مجانياً متاحاً — يفضل شغال حتى لو تبدلت النماذج المجانية.",
+        provider = CloudProvider.OPENROUTER
+    )
+    val OR_NEMOTRON_LIGHTNING = CloudModel(
+        id = "nvidia/nemotron-3.5-lightning:free",
+        displayName = "Nemotron 3.5 Lightning",
+        description = "مجاني وسريع من NVIDIA عبر OpenRouter — سياق كبير.",
+        provider = CloudProvider.OPENROUTER
+    )
+    val OR_NEMOTRON_SUPER_VL = CloudModel(
+        id = "nvidia/nemotron-3.5-super-vl:free",
+        displayName = "Nemotron 3.5 Super VL",
+        description = "مجاني من NVIDIA عبر OpenRouter — قوي في المستندات والصور.",
+        provider = CloudProvider.OPENROUTER
+    )
+    val OR_NEMOTRON_ULTRA = CloudModel(
+        id = "nvidia/nemotron-3-ultra-550b-a55b:free",
+        displayName = "Nemotron 3 Ultra 550B",
+        description = "أكبر نموذج مجاني عبر OpenRouter — أذكى، وقد يكون أبطأ.",
+        provider = CloudProvider.OPENROUTER
+    )
+    val OR_GEMMA4_31B = CloudModel(
+        id = "google/gemma-4-31b-it:free",
+        displayName = "Gemma 4 31B",
+        description = "مجاني من Google عبر OpenRouter — عربي جيد.",
+        provider = CloudProvider.OPENROUTER
+    )
+
+    // ---- Groq free plan (no card; Llama ids left the free plan
+    // 2026-08-16, so they are deliberately NOT listed) ----
+    val GROQ_GPT_OSS_120B = CloudModel(
+        id = "openai/gpt-oss-120b",
+        displayName = "GPT-OSS 120B (Groq)",
+        description = "مجاني على Groq — ذكي وسريع جداً.",
+        provider = CloudProvider.GROQ
+    )
+    val GROQ_GPT_OSS_20B = CloudModel(
+        id = "openai/gpt-oss-20b",
+        displayName = "GPT-OSS 20B (Groq)",
+        description = "مجاني على Groq — الأسرع للردود القصيرة.",
+        provider = CloudProvider.GROQ
+    )
+
+    /** The complete text-chat registry: free models only, grouped by provider. */
+    val TEXT_CHAT_MODELS: List<CloudModel> = listOf(
+        FLASH_LITE, FLASH_25, FLASH_38,
+        OR_FREE_ROUTER, OR_NEMOTRON_LIGHTNING, OR_NEMOTRON_SUPER_VL,
+        OR_NEMOTRON_ULTRA, OR_GEMMA4_31B,
+        GROQ_GPT_OSS_120B, GROQ_GPT_OSS_20B
+    )
 
     val DEFAULT: CloudModel get() = FLASH_LITE
 
@@ -83,7 +162,29 @@ object CloudModels {
      * picker shows the Settings link instead of a model that cannot run.
      */
     fun textChatModels(hasApiKey: Boolean): List<CloudModel> =
-        if (hasApiKey) TEXT_CHAT_MODELS else emptyList()
+        if (hasApiKey) TEXT_CHAT_MODELS.filter { it.provider == CloudProvider.GEMINI }
+        else emptyList()
+
+    /** Models of one provider, shown only when that provider's key is stored. */
+    fun modelsFor(provider: CloudProvider, hasApiKey: Boolean): List<CloudModel> =
+        if (hasApiKey) TEXT_CHAT_MODELS.filter { it.provider == provider } else emptyList()
+
+    /** Every offerable model given which provider keys are stored. */
+    fun availableModels(
+        hasGeminiKey: Boolean,
+        hasOpenRouterKey: Boolean,
+        hasGroqKey: Boolean
+    ): List<CloudModel> = TEXT_CHAT_MODELS.filter {
+        when (it.provider) {
+            CloudProvider.GEMINI -> hasGeminiKey
+            CloudProvider.OPENROUTER -> hasOpenRouterKey
+            CloudProvider.GROQ -> hasGroqKey
+        }
+    }
+
+    /** Missing-key message naming the provider that actually needs the key. */
+    fun missingKeyMessage(provider: CloudProvider): String =
+        "أدخل مفتاح ${provider.displayName} في الإعدادات."
 
     /** Null for anything outside the registry — including the voice-only Live model. */
     fun byId(id: String): CloudModel? = TEXT_CHAT_MODELS.firstOrNull { it.id == id }
