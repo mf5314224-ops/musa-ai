@@ -72,7 +72,7 @@ import org.json.JSONObject
  *   orders/order-<ts>.json   — a natural-language order from Mahmoud
  *   approvals/<id>.verdict   — "approved" / "rejected"
  *   STOP                     — emergency stop for every agent
- *   results/*.txt            — read-only evidence written back by agents
+ *   results/ files            — read-only evidence written back by agents
  *
  * Honest limits (spec §5): presence older than 2 minutes is shown as
  * "unknown", never as live truth; orders land within ~60 s (file poll
