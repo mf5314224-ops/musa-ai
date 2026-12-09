@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">موسى AI</string>
+    <string name="a11y_service_label">موسى — تحكم الوكلاء</string>
+    <string name="a11y_service_description">يتيح لوكلاء موسى قراءة الشاشة والضغط والكتابة لتنفيذ مهامك. لا يدخل كلمات مرور أبداً.</string>
 </resources>
