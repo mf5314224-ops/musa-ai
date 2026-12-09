@@ -4,6 +4,7 @@
 
     <!-- Needed to download model files (.litertlm) on first run. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Phase 3.0 — full-duplex voice (Gemini Live). Recording only works
