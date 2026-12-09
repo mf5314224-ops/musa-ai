@@ -153,6 +153,8 @@ def node_on_screen(node):
 
 
 def tap_node(node):
+    if node is None:
+        return
     x, y = node_center(node)
     adb("shell", "input", "tap", str(x), str(y), timeout=30)
     log(f"tapped node at {(x, y)}")
@@ -209,7 +211,7 @@ def find_download_button(root):
     button nearest below it.
     """
     label = find_node(root, "Qwen3.5", "Qwen", "النموذج")
-    texts = [n.get("text") for n in root.iter() if n.get("text")]
+    texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
     log(f"model screen texts: {texts[:30]}")
     if label is None:
         label = find_node(root, "تحميل")
@@ -582,7 +584,7 @@ def main():
             continue
         nxt = find_node(root, "Next", "التالي", "ابدأ", "Get started", "العربية", "English", "Continue", "متابعة")
         if nxt is None:
-            texts = [n.get("text") for n in root.iter() if n.get("text")]
+            texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
             log(f"onboarding visible texts: {texts[:20]}")
             adb("shell", "input", "tap", "540", "2200", timeout=30)
             time.sleep(3)
@@ -614,7 +616,7 @@ def main():
         if dl2 is not None:
             dl = dl2
     root = dump_ui()
-    texts = [n.get("text") for n in root.iter() if n.get("text")]
+    texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
     log(f"after download tap texts: {texts[:20]}")
     confirm = find_node(root, "تأكيد", "ابدأ التحميل", "تحميل الآن", "موافق", "Confirm")
     if confirm is not None:
@@ -673,7 +675,7 @@ def main():
             root = dump_ui()
             box = find_node(root, "اكتب رسالتك")
     if box is None:
-        texts = [n.get("text") for n in root.iter() if n.get("text")] if root is not None else []
+        texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")] if root is not None else []
         log(f"chat screen texts: {texts[:20]}")
         fail("chat UI did not appear (no message textbox in UI dump)")
     log("chat UI visible")
