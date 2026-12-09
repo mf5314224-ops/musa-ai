@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +49,7 @@ fun ChatDrawer(
     onNewChat: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenDashboard: () -> Unit,
+    onOpenAgents: () -> Unit = {},
     onPhoneControl: () -> Unit,
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
@@ -105,6 +107,12 @@ fun ChatDrawer(
             selected = false,
             onClick = { onClose(); onOpenDashboard() },
             icon = { Icon(Icons.Filled.Assessment, contentDescription = null) }
+        )
+        NavigationDrawerItem(
+            label = { Text("الوكلاء الحاضنة") },
+            selected = false,
+            onClick = { onClose(); onOpenAgents() },
+            icon = { Icon(Icons.Filled.SmartToy, contentDescription = null) }
         )
         NavigationDrawerItem(
             label = { Text("التحكم في الهاتف") },
