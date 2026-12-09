@@ -5,17 +5,43 @@ Runs against a booted emulator with adb on PATH. Steps:
   1. Install the debug APK (fails loudly on INSTALL_FAILED_*).
   2. Launch the app, confirm the model screen appears.
   3. Tap the Download button for the default model (Qwen3 0.6B) and
-     poll until the model file is >=95% present in the app's private
-     files/models/ (via run-as; the APK is debuggable).
+     poll until the model file is EXACTLY the full size in the app's
+     private files/models/ (via run-as; the APK is debuggable). Per
+     C-047 the .part is renamed to the finished file only at the exact
+     full size — a short file must never count as downloaded.
+     Mid-download (§3-ب/4): pause at >=5 MB of .part, verify the
+     kept-part notice and the .part file, resume, and confirm the
+     download still completes to exactly the full size.
   4. Return to the chat UI, send one test message, wait for an
      on-device reply, and confirm no FATAL crash in logcat.
-  5. Save screenshots + logcat under --out-dir for the artifacts step.
+  5. Navigation flow (§3-ب/1): Settings -> Back -> Memory -> Back ->
+     Dashboard -> Back, verifying each screen opens and Back returns
+     to the chat (never exits the app).
+  6. New-chat flow (§3-ب/2): tap "new chat", verify the screen is empty.
+  7. Stay-in-chat flow (§3-ب/3): SKIPPED BY DESIGN — the Settings UI
+     only shows "حذف" for a downloaded model that is NOT selected
+     (SettingsScreen.kt: `else if (!selected)`), the only downloaded
+     model is the selected default (ModelCatalog.DEFAULT = QWEN_06B),
+     and Settings only lets you select a model that is already
+     downloaded — so there is no UI path to delete the in-use model.
+     The script verifies that guard (downloaded card present, no
+     "حذف" button) and records the flow as SKIPPED with this reason
+     instead of failing the run. Deleting the last model from chat
+     needs either a second downloaded model to switch to, or an app
+     change; it is not a script limitation that a retry would fix.
+  8. Fake-cloud-key flow (§3-ب/5): enter a clearly fake Gemini key in
+     Settings (a real key NEVER enters CI), turn cloud mode on, pick a
+     Gemini cloud model in the chat model picker, send a message, and
+     verify an "invalid key" message appears and there is no crash.
+  9. Save screenshots + logcat under --out-dir for the artifacts step.
 
-Exit 0 = pass, 1 = fail (with a clear reason printed).
+Exit 0 = every attempted flow passed (skipped flows are listed in the
+summary, not failures). Exit 1 = fail (with a clear reason printed).
 Usage: python3 emulator-smoke-test.py [apk-path] [--out-dir DIR]
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 import time
@@ -23,9 +49,21 @@ import xml.etree.ElementTree as ET
 
 PKG = "com.musa.ai"
 MODEL_FILE = "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm"
-MODEL_MIN_BYTES = 326_000_000  # ~95% of the catalog size (328 MiB)
+MODEL_PART_FILE = MODEL_FILE + ".part"
+# C-047 / TEST_PLAN §3-أ: the FULL real size of the Qwen3 0.6B file.
+# The old 326,000,000 (~95%) threshold was wrong: a short file must
+# never be renamed to the finished model. Exact size required.
+MODEL_MIN_BYTES = 347_251_840
 DOWNLOAD_TIMEOUT_S = 600
 GENERATION_TIMEOUT_S = 150
+CLOUD_ERROR_TIMEOUT_S = 150
+PAUSE_AT_BYTES = 5_000_000  # pause the download once the .part is this big
+# Deliberately fake: this string can never be a real Gemini key. It only
+# exercises the app's InvalidKey (401/403) error path in the emulator.
+FAKE_GEMINI_KEY = "FAKE_SMOKE_TEST_KEY_12345"
+
+SCREEN_W, SCREEN_H = 1080, 2400
+FLOW_RESULTS = []  # (name, status, detail); status: PASS / SKIPPED
 
 
 def run(cmd, timeout=120, check=False):
@@ -46,6 +84,11 @@ def log(msg):
 def fail(msg):
     print(f"[smoke] FAIL: {msg}", flush=True)
     sys.exit(1)
+
+
+def record_flow(name, status, detail=""):
+    FLOW_RESULTS.append((name, status, detail))
+    log(f"flow [{status}] {name}" + (f" — {detail}" if detail else ""))
 
 
 def screencap(out_dir, name):
@@ -70,16 +113,83 @@ def find_node(root, *needles):
     return None
 
 
+def find_node_by_class_near(root, class_suffix, *needles):
+    """Node whose class ends with class_suffix, nearest (vertically) to
+    the first node matching any needle (e.g. the Switch next to a label,
+    or the EditText behind a field label)."""
+    anchor = find_node(root, *needles)
+    if anchor is None:
+        return None
+    _, ay = node_center(anchor)
+    best = None
+    best_dy = None
+    for node in root.iter("node"):
+        cls = node.get("class") or ""
+        if not cls.endswith(class_suffix):
+            continue
+        _, by = node_center(node)
+        dy = abs(by - ay)
+        if best_dy is None or dy < best_dy:
+            best, best_dy = node, dy
+    return best
+
+
 def node_center(node):
     b = node.get("bounds")  # "[x1,y1][x2,y2]"
     (x1, y1), (x2, y2) = [tuple(map(int, p.strip("[]").split(","))) for p in b.replace("][", "];[").split(";")]
     return ((x1 + x2) // 2, (y1 + y2) // 2)
 
 
+def node_on_screen(node):
+    x, y = node_center(node)
+    return 0 <= x < SCREEN_W and 0 <= y < SCREEN_H
+
+
 def tap_node(node):
     x, y = node_center(node)
     adb("shell", "input", "tap", str(x), str(y), timeout=30)
     log(f"tapped node at {(x, y)}")
+
+
+def tap_text(needles, what):
+    root = dump_ui()
+    node = find_node(root, *needles)
+    if node is None:
+        fail(f"{what} not found in UI dump (looked for {needles})")
+    tap_node(node)
+    return root
+
+
+def get_screen_size():
+    global SCREEN_W, SCREEN_H
+    r = adb("shell", "wm", "size", timeout=30)
+    m = re.search(r"(\d+)x(\d+)", r.stdout or "")
+    if m:
+        SCREEN_W, SCREEN_H = int(m.group(1)), int(m.group(2))
+    log(f"screen size: {SCREEN_W}x{SCREEN_H}")
+
+
+def scroll_down():
+    adb("shell", "input", "swipe",
+        str(SCREEN_W // 2), str(int(SCREEN_H * 0.7)),
+        str(SCREEN_W // 2), str(int(SCREEN_H * 0.3)), "300", timeout=30)
+
+
+def scroll_until_found(needles, max_swipes=6):
+    """Dump, then swipe up until a needle is visible on screen.
+    Returns (root, node); node is None if never found."""
+    root = dump_ui()
+    node = find_node(root, *needles)
+    if node is not None and node_on_screen(node):
+        return root, node
+    for _ in range(max_swipes):
+        scroll_down()
+        time.sleep(1)
+        root = dump_ui()
+        node = find_node(root, *needles)
+        if node is not None and node_on_screen(node):
+            return root, node
+    return root, None
 
 
 def find_download_button(root):
@@ -112,8 +222,8 @@ def find_download_button(root):
     return best
 
 
-def model_file_size():
-    r = adb("shell", "run-as", PKG, "ls", "-l", f"files/models/{MODEL_FILE}", timeout=30)
+def remote_file_size(name):
+    r = adb("shell", "run-as", PKG, "ls", "-l", f"files/models/{name}", timeout=30)
     if r.returncode != 0:
         return 0
     parts = r.stdout.split()
@@ -121,6 +231,299 @@ def model_file_size():
         return int(parts[4])
     except (IndexError, ValueError):
         return 0
+
+
+def model_file_size():
+    return remote_file_size(MODEL_FILE)
+
+
+def part_file_size():
+    return remote_file_size(MODEL_PART_FILE)
+
+
+def wait_for_text(needles, timeout_s, poll_s=10):
+    """True if any needle appears in the UI dump within timeout_s."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if find_node(dump_ui(), *needles) is not None:
+            return True
+        time.sleep(poll_s)
+    return False
+
+
+def send_chat_message(text):
+    """Tap the composer, type one message (single word: adb input text
+    takes no spaces), tap Send."""
+    tap_text(["اكتب رسالتك"], "message textbox")
+    time.sleep(2)
+    adb("shell", "input", "text", text, timeout=30)
+    root = dump_ui()
+    send = find_node(root, "إرسال")
+    if send is None:
+        fail("Send button ('إرسال') not found after typing")
+    tap_node(send)
+    log(f"sent chat message: {text}")
+
+
+def open_drawer():
+    tap_text(["القائمة"], "drawer button ('القائمة')")
+    time.sleep(2)
+    root = dump_ui()
+    if find_node(root, "الإعدادات") is None:
+        fail("drawer did not open (no 'الإعدادات' item in UI dump)")
+    return root
+
+
+def open_via_drawer(item_label, verify_needles, what):
+    """Open a drawer destination and verify its screen appeared."""
+    open_drawer()
+    tap_text([item_label], f"drawer item '{item_label}'")
+    time.sleep(3)
+    root = dump_ui()
+    if find_node(root, *verify_needles) is None:
+        fail(f"{what} did not open (looked for {verify_needles})")
+    log(f"{what} visible")
+    return root
+
+
+def back_to_chat():
+    """System Back from a sub-screen; must land in the chat, never exit
+    the app (MainActivity BackHandler + Settings BackHandler)."""
+    adb("shell", "input", "keyevent", "4", timeout=30)
+    time.sleep(3)
+    root = dump_ui()
+    if find_node(root, "اكتب رسالتك") is None:
+        adb("shell", "input", "keyevent", "4", timeout=30)
+        time.sleep(3)
+        root = dump_ui()
+    if find_node(root, "اكتب رسالتك") is None:
+        fail("Back did not return to the chat (no message textbox in UI dump)")
+    log("back in chat")
+    return root
+
+
+def flow_navigation(out_dir):
+    """§3-ب/1 — Settings -> Back -> Memory -> Back -> Dashboard -> Back."""
+    log("flow 1: navigation Settings/Memory/Dashboard...")
+    open_via_drawer("الإعدادات", ["الإعدادات", "سحابة Gemini"], "Settings")
+    screencap(out_dir, "04a-nav-settings.png")
+    back_to_chat()
+    open_via_drawer("الذاكرة", ["الذاكرة"], "Memory")
+    screencap(out_dir, "04b-nav-memory.png")
+    back_to_chat()
+    open_via_drawer("لوحة الإثبات والأداء", ["لوحة إثبات التفوق"], "Proof dashboard")
+    screencap(out_dir, "04c-nav-dashboard.png")
+    back_to_chat()
+    record_flow("1-navigation", "PASS",
+                "Settings/Memory/Dashboard opened, Back returned to chat each time")
+
+
+def flow_new_chat(out_dir):
+    """§3-ب/2 — tap 'new chat', verify the screen is empty."""
+    log("flow 2: new chat...")
+    tap_text(["محادثة جديدة"], "new-chat button ('محادثة جديدة')")
+    time.sleep(3)
+    root = dump_ui()
+    if find_node(root, "مرحبا") is not None:
+        fail("new chat did not clear the screen (old 'مرحبا' message still visible)")
+    if find_node(root, "على الجهاز") is not None:
+        fail("new chat did not clear the screen (old on-device reply footer still visible)")
+    if find_node(root, "اكتب رسالتك") is None:
+        fail("new chat left no message textbox in UI dump")
+    screencap(out_dir, "05-new-chat-empty.png")
+    record_flow("2-new-chat", "PASS", "screen empty after 'محادثة جديدة'")
+
+
+def flow_delete_model(out_dir):
+    """§3-ب/3 — delete the model from Settings while in chat.
+
+    NOT implementable through the UI as the app stands: Settings shows
+    "حذف" only for a downloaded model that is NOT selected, the only
+    downloaded model is the selected default, and Settings only lets
+    you select an already-downloaded model. So this verifies that
+    guard and records SKIPPED (see module docstring) instead of
+    failing the run on an app limitation.
+    """
+    log("flow 3: delete-model guard check...")
+    open_via_drawer("الإعدادات", ["الإعدادات", "سحابة Gemini"], "Settings")
+    root = dump_ui()
+    if find_node(root, "محمّل على الجهاز") is None:
+        fail("Settings does not show the downloaded model card ('محمّل على الجهاز')")
+    if find_node(root, "حذف") is not None:
+        fail("unexpected: a 'حذف' button IS present for the selected model — "
+             "the guard assumed by the skip no longer holds; re-check flow 3")
+    screencap(out_dir, "06-delete-guard.png")
+    back_to_chat()
+    record_flow("3-stay-in-chat-after-delete", "SKIPPED",
+                "no UI path: Settings shows 'حذف' only for a downloaded "
+                "model that is NOT selected, and the only downloaded model "
+                "is the selected default (Qwen3 0.6B)")
+
+
+def enter_fake_key():
+    """Scroll to the Gemini key field in Settings and type the fake key.
+    The key is only a draft until the cloud switch is toggled (which
+    calls setCloud and persists it), so this must run before the switch
+    tap. If the field was already prefilled with the saved fake key
+    (after a retry), typing appends — still a fake key, still 401."""
+    _, node = scroll_until_found(["مفتاح Gemini API"])
+    if node is None:
+        fail("Gemini key field ('مفتاح Gemini API') not found in Settings")
+    root = dump_ui()
+    field = find_node_by_class_near(root, "EditText", "مفتاح Gemini API")
+    if field is None:
+        fail("Gemini key text field (EditText) not found")
+    tap_node(field)
+    time.sleep(2)
+    adb("shell", "input", "text", FAKE_GEMINI_KEY, timeout=30)
+    log("fake Gemini key typed (never a real key)")
+
+
+def tap_cloud_switch():
+    """Toggle 'تفعيل وضع السحابة' on and verify the Switch is checked.
+    Retries once: if the soft keyboard ate the first tap, Back dismisses
+    it; if Back left Settings entirely, reopen and re-enter the key."""
+    for attempt in range(2):
+        root, _ = scroll_until_found(["تفعيل وضع السحابة"])
+        sw = find_node_by_class_near(root, "Switch", "تفعيل وضع السحابة")
+        if sw is None:
+            fail("cloud switch ('تفعيل وضع السحابة') not found in Settings")
+        tap_node(sw)
+        time.sleep(2)
+        root = dump_ui()
+        sw = find_node_by_class_near(root, "Switch", "تفعيل وضع السحابة")
+        if sw is not None and sw.get("checked") == "true":
+            log("cloud mode switched on")
+            return
+        log("cloud switch not checked after tap, retrying (keyboard may have eaten it)...")
+        adb("shell", "input", "keyevent", "4", timeout=30)
+        time.sleep(2)
+        root = dump_ui()
+        if find_node(root, "الإعدادات") is None:
+            log("Back left Settings; reopening and re-entering the fake key...")
+            open_via_drawer("الإعدادات", ["الإعدادات", "سحابة Gemini"], "Settings")
+            enter_fake_key()
+    fail("cloud switch ('تفعيل وضع السحابة') did not turn on after 2 attempts")
+
+
+def flow_fake_cloud_key(out_dir):
+    """§3-ب/5 — fake Gemini key -> cloud message -> 'invalid key'."""
+    log("flow 5: fake cloud key...")
+    open_via_drawer("الإعدادات", ["الإعدادات", "سحابة Gemini"], "Settings")
+    enter_fake_key()
+    tap_cloud_switch()
+    back_to_chat()
+    # Pick a Gemini cloud model in the chat model picker.
+    tap_text(["تغيير النموذج"], "model picker ('تغيير النموذج')")
+    time.sleep(2)
+    root = dump_ui()
+    cloud_model = find_node(root, "Gemini 3.5 Flash-Lite")
+    if cloud_model is None:
+        fail("cloud model 'Gemini 3.5 Flash-Lite' not listed in the model "
+             "picker after entering the fake key")
+    tap_node(cloud_model)
+    time.sleep(2)
+    send_chat_message("اختبار")
+    log("cloud message sent, waiting for the invalid-key error...")
+    if not wait_for_text(["المفتاح غير صالح"], CLOUD_ERROR_TIMEOUT_S):
+        screencap(out_dir, "07-fake-key-error.png")
+        fail("'المفتاح غير صالح' did not appear within "
+             f"{CLOUD_ERROR_TIMEOUT_S}s of sending with the fake key "
+             "(see 07-fake-key-error.png; a different error such as no "
+             "internet would also land here)")
+    screencap(out_dir, "07-fake-key-error.png")
+    record_flow("5-fake-cloud-key", "PASS",
+                "'المفتاح غير صالح' shown for the fake key, no crash")
+
+
+def flow_pause_resume(out_dir):
+    """§3-ب/4 — called from the download poll loop once the .part is
+    big enough: pause, verify the kept part + notice, resume.
+    Returns True if the pause/resume cycle ran, False if the pause
+    button was not tappable (caller logs the skip)."""
+    root = dump_ui()
+    pause_btn = find_node(root, "إيقاف مؤقت")
+    if pause_btn is None:
+        # One retry: the button only shows while state is Downloading.
+        time.sleep(3)
+        root = dump_ui()
+        pause_btn = find_node(root, "إيقاف مؤقت")
+    if pause_btn is None:
+        return False
+    tap_node(pause_btn)
+    time.sleep(3)
+    root = dump_ui()
+    if find_node(root, "تم إيقاف التحميل مؤقتاً") is None:
+        fail("no kept-part notice after pausing "
+             "('تم إيقاف التحميل مؤقتاً' not in UI dump)")
+    paused_size = part_file_size()
+    if paused_size <= 0:
+        fail(f"partial file missing after pause ({MODEL_PART_FILE} size 0)")
+    if paused_size >= MODEL_MIN_BYTES:
+        fail(f"partial file already full after pause ({paused_size} bytes)")
+    if model_file_size() != 0:
+        fail("finished model file already exists right after pause")
+    log(f"paused: .part kept at {paused_size / 1024 / 1024:.1f} MB, notice shown")
+    screencap(out_dir, "02a-download-paused.png")
+    resume = find_node(root, "استكمال التحميل")
+    if resume is None:
+        fail("resume button ('استكمال التحميل') not found after pause")
+    tap_node(resume)
+    log("resumed download")
+    return True
+
+
+def install_apk(apk):
+    """Install the debug APK, robust against slow-TCG-emulator flakiness.
+
+    CI #145 attempt 2: the emulator booted with TCG forced, but the
+    streamed `adb install` failed with "Failure calling service
+    package: Broken pipe (32)" — the package service on a slow
+    software-emulated device drops the streamed install. That is an
+    environment flake, not an app bug. So: retry the streamed install
+    up to 3 times (30 s between attempts), then fall back to `adb push`
+    + `pm install` from /data/local/tmp (which avoids the
+    streamed-install path entirely). Fail only when every attempt is
+    exhausted, after printing each attempt's result.
+    """
+    for attempt in range(1, 4):
+        log(f"install attempt {attempt}/3: adb install {apk}...")
+        try:
+            r = adb("install", "-r", "-g", apk, timeout=300)
+            outcome = (f"rc={r.returncode} "
+                       f"stdout={r.stdout.strip()!r} "
+                       f"stderr={r.stderr.strip()!r}")
+            log(f"install attempt {attempt} result: {outcome}")
+            if "Success" in r.stdout:
+                log("install OK")
+                return
+        except subprocess.TimeoutExpired:
+            log(f"install attempt {attempt} result: timed out after 300 s")
+        if attempt < 3:
+            log("install attempt failed; waiting 30 s before retry...")
+            time.sleep(30)
+    log("all 3 streamed-install attempts failed; falling back to "
+        "adb push + pm install (avoids the streamed-install path)...")
+    try:
+        r = adb("push", apk, "/data/local/tmp/app-debug.apk", timeout=300)
+    except subprocess.TimeoutExpired:
+        fail(f"adb push of {apk} to /data/local/tmp timed out after 300 s")
+    log(f"adb push result: rc={r.returncode} "
+        f"stdout={r.stdout.strip()!r} stderr={r.stderr.strip()!r}")
+    if r.returncode != 0:
+        fail(f"adb push of {apk} to /data/local/tmp failed: "
+             f"{r.stdout.strip()} {r.stderr.strip()}")
+    try:
+        r = adb("shell", "pm", "install", "-r", "-g",
+                "/data/local/tmp/app-debug.apk", timeout=300)
+    except subprocess.TimeoutExpired:
+        fail("pm install from /data/local/tmp timed out after 300 s")
+    log(f"pm install result: rc={r.returncode} "
+        f"stdout={r.stdout.strip()!r} stderr={r.stderr.strip()!r}")
+    if "Success" not in r.stdout:
+        fail("pm install failed after 3 streamed attempts + push fallback: "
+             f"{r.stdout.strip()} {r.stderr.strip()}")
+    log("install OK (via push + pm install)")
 
 
 def main():
@@ -138,28 +541,10 @@ def main():
         time.sleep(10)
     else:
         fail("emulator never finished booting")
+    get_screen_size()
 
     log(f"installing {args.apk}...")
-    installed = False
-    last = ""
-    for attempt in range(1, 4):
-        r = adb("install", "-r", "-g", args.apk, timeout=300)
-        last = f"{r.stdout.strip()} {r.stderr.strip()}"
-        if "Success" in r.stdout:
-            installed = True
-            break
-        log(f"install attempt {attempt} failed: {last}")
-        adb("wait-for-device", timeout=120)
-        time.sleep(10)
-    if not installed:
-        log("falling back to push + pm install")
-        adb("push", args.apk, "/data/local/tmp/musa.apk", timeout=300)
-        r = adb("shell", "pm", "install", "-r", "-g", "/data/local/tmp/musa.apk", timeout=300)
-        last = f"{r.stdout.strip()} {r.stderr.strip()}"
-        installed = "Success" in r.stdout
-    if not installed:
-        fail(f"adb install failed after retries: {last}")
-    log("install OK")
+    install_apk(args.apk)
 
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1", timeout=60)
     time.sleep(8)
@@ -177,15 +562,35 @@ def main():
     log("download started, polling for the model file...")
     deadline = time.time() + DOWNLOAD_TIMEOUT_S
     size = 0
+    pause_tried = False
+    pause_ran = False
     while time.time() < deadline:
         size = model_file_size()
-        log(f"model file: {size / 1024 / 1024:.1f} MB")
-        if size >= MODEL_MIN_BYTES:
+        part = part_file_size()
+        log(f"model file: {size / 1024 / 1024:.1f} MB (part: {part / 1024 / 1024:.1f} MB)")
+        if size == MODEL_MIN_BYTES:
             break
-        time.sleep(15)
-    if size < MODEL_MIN_BYTES:
-        fail(f"model download did not complete in {DOWNLOAD_TIMEOUT_S}s (got {size} bytes, need >= {MODEL_MIN_BYTES})")
-    log("model download complete")
+        if size > MODEL_MIN_BYTES:
+            fail(f"model file larger than expected: {size} bytes "
+                 f"(expected exactly {MODEL_MIN_BYTES})")
+        if not pause_tried and part >= PAUSE_AT_BYTES:
+            pause_tried = True
+            pause_ran = flow_pause_resume(args.out_dir)
+            if not pause_ran:
+                log("pause button not tappable; continuing the download without the pause cycle")
+        time.sleep(5 if not pause_tried else 15)
+    if size != MODEL_MIN_BYTES:
+        fail(f"model download did not complete in {DOWNLOAD_TIMEOUT_S}s "
+             f"(got {size} bytes, need exactly {MODEL_MIN_BYTES})")
+    log(f"model download complete at exactly {MODEL_MIN_BYTES} bytes")
+    if pause_ran:
+        record_flow("4-pause-resume", "PASS",
+                    f"paused at >=5 MB .part, kept-part notice shown, "
+                    f"resumed to exactly {MODEL_MIN_BYTES} bytes")
+    else:
+        record_flow("4-pause-resume", "SKIPPED",
+                    "download finished before the pause button could be "
+                    "tapped (or was not tappable); exact-size gate still passed")
     screencap(args.out_dir, "02-model-downloaded.png")
 
     # Back to the chat UI: dismiss the picker sheet, then look for the
@@ -203,29 +608,20 @@ def main():
         fail("chat UI did not appear (no message textbox in UI dump)")
     log("chat UI visible")
 
-    tap_node(box)
-    time.sleep(2)
-    adb("shell", "input", "text", "مرحبا", timeout=30)
-    root = dump_ui()
-    send = find_node(root, "إرسال")
-    if send is None:
-        fail("Send button ('إرسال') not found after typing")
-    tap_node(send)
+    send_chat_message("مرحبا")
     log("test message sent, waiting for an on-device reply...")
-    deadline = time.time() + GENERATION_TIMEOUT_S
-    replied = False
-    while time.time() < deadline:
-        root = dump_ui()
-        # A reply shows as a cell/text that is neither the greeting nor
-        # the input; the generation footer carries "على الجهاز".
-        if find_node(root, "على الجهاز") is not None:
-            replied = True
-            break
-        time.sleep(10)
-    screencap(args.out_dir, "03-chat-reply.png")
-    if not replied:
+    if not wait_for_text(["على الجهاز"], GENERATION_TIMEOUT_S):
+        screencap(args.out_dir, "03-chat-reply.png")
         fail(f"no on-device reply within {GENERATION_TIMEOUT_S}s")
+    screencap(args.out_dir, "03-chat-reply.png")
     log("on-device reply received")
+    record_flow("0-download-and-reply", "PASS",
+                f"model at exactly {MODEL_MIN_BYTES} bytes, on-device reply received")
+
+    flow_navigation(args.out_dir)
+    flow_new_chat(args.out_dir)
+    flow_delete_model(args.out_dir)
+    flow_fake_cloud_key(args.out_dir)
 
     r = adb("logcat", "-d", timeout=60)
     with open(os.path.join(args.out_dir, "logcat.txt"), "w") as f:
@@ -233,6 +629,10 @@ def main():
     if "FATAL EXCEPTION" in r.stdout or "AndroidRuntime" in r.stdout and "FATAL" in r.stdout:
         fail("FATAL crash found in logcat (see logcat.txt artifact)")
     log("no FATAL crash in logcat")
+
+    print("[smoke] FLOW SUMMARY", flush=True)
+    for name, status, detail in FLOW_RESULTS:
+        print(f"[smoke]   {status:8s} {name}" + (f" — {detail}" if detail else ""), flush=True)
     print("[smoke] PASS", flush=True)
     return 0
 
