@@ -553,9 +553,15 @@ def main():
     # Onboarding tap-through (language/welcome screens added after
     # this script): tap Next/التالي/ابدأ until the model screen shows.
     root = dump_ui()
-    for _ in range(10):
+    for _ in range(20):
         if find_node(root, "Qwen3", "تحميل", "النموذج") is not None:
             break
+        wait_btn = find_node(root, "Wait")
+        if wait_btn is not None:
+            tap_node(wait_btn)
+            time.sleep(10)
+            root = dump_ui()
+            continue
         nxt = find_node(root, "Next", "التالي", "ابدأ", "Get started", "العربية", "English", "Continue", "متابعة")
         if nxt is None:
             texts = [n.get("text") for n in root.iter() if n.get("text")]
