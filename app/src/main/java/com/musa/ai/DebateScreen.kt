@@ -36,6 +36,7 @@ import com.musa.ai.debate.DebateIntegration
 import com.musa.ai.debate.DebateMode
 import com.musa.ai.debate.DebateStatus
 import com.musa.ai.debate.DebateStopCostScreen
+import com.musa.ai.debate.InAppCriticClient
 import com.musa.ai.debate.PauseReason
 
 /**
@@ -110,9 +111,10 @@ fun DebateScreen(onBack: () -> Unit) {
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "محرك المناظرة موجود داخل التطبيق، لكنه يحتاج " +
-                            "عنوان خادم الوسيط وإعدادات النقاد قبل أول تشغيل. " +
-                            "لن يبدأ أي نقاش ولن تُصرف أي تكلفة قبل أن تفعّله بنفسك.",
+                        text = "محرك المناظرة موجود داخل التطبيق، لكن تفعيله " +
+                            "لم يكتمل في هذا التشغيل. أعد فتح التطبيق، وإن " +
+                            "استمرت الرسالة فالمناظرة متوقفة بأمان ولن يبدأ " +
+                            "أي نقاش ولن تُصرف أي تكلفة.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -153,6 +155,20 @@ fun DebateScreen(onBack: () -> Unit) {
                         "الخروج من هذه الشاشة لا يوقفها.",
                     style = MaterialTheme.typography.bodySmall
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "النقاد: Gemini السحابي + النموذج المحلي على الجهاز " +
+                        "(Qwen المحلي) — بدون خادم وسيط. يحتاج مفتاح Gemini " +
+                        "في الإعدادات ونموذجاً محلياً محمّلاً.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                (installation.criticClient as? InAppCriticClient)?.let { inApp ->
+                    Text(
+                        text = "طلبات Gemini السحابية في هذا التشغيل: " +
+                            "${inApp.cloudCallsUsed()} / ${inApp.maxCloudRequestsPerRun}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
 
