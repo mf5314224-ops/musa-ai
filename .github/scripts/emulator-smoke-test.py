@@ -556,9 +556,14 @@ def main():
     for _ in range(10):
         if find_node(root, "Qwen3", "تحميل", "النموذج") is not None:
             break
-        nxt = find_node(root, "Next", "التالي", "ابدأ", "Get started", "العربية")
+        nxt = find_node(root, "Next", "التالي", "ابدأ", "Get started", "العربية", "English", "Continue", "متابعة")
         if nxt is None:
-            break
+            texts = [n.get("text") for n in root.iter() if n.get("text")]
+            log(f"onboarding visible texts: {texts[:20]}")
+            adb("shell", "input", "tap", "540", "2200", timeout=30)
+            time.sleep(3)
+            root = dump_ui()
+            continue
         tap_node(nxt)
         time.sleep(3)
         root = dump_ui()
