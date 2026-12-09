@@ -33,12 +33,32 @@ class CloudModelsTest {
 
     @Test
     fun registryHasExactlyThreeTextChatModels() {
+        // Gemini-only view stays the three confirmed ids.
         val models = CloudModels.textChatModels(hasApiKey = true)
         assertEquals(3, models.size)
         assertEquals(
             listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.8-flash"),
             models.map { it.id }
         )
+    }
+
+    @Test
+    fun registryIsFreeOnlyAcrossProviders() {
+        val all = CloudModels.availableModels(true, true, true)
+        assertEquals(10, all.size)
+        assertTrue(all.all { it.free })
+        // OpenRouter entries must carry the free marker; no paid id.
+        assertTrue(
+            all.filter { it.provider == com.musa.ai.cloud.CloudProvider.OPENROUTER }
+                .all { it.id == "openrouter/free" || it.id.endsWith(":free") }
+        )
+        assertEquals(
+            listOf("openai/gpt-oss-120b", "openai/gpt-oss-20b"),
+            CloudModels.modelsFor(com.musa.ai.cloud.CloudProvider.GROQ, true).map { it.id }
+        )
+        // A provider without a key offers nothing.
+        assertTrue(CloudModels.modelsFor(com.musa.ai.cloud.CloudProvider.GROQ, false).isEmpty())
+        assertEquals(3, CloudModels.availableModels(true, false, false).size)
     }
 
     @Test
