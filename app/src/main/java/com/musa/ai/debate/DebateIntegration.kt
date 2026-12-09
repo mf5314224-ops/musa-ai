@@ -93,7 +93,9 @@ data class DebateInstallation(
     val stopController: DebateStopController,
     val costTracker: DebateCostTracker,
     val modeSelector: DebateModeSelector,
-    val changeReviewGate: OwnerChangeReviewGate
+    val changeReviewGate: OwnerChangeReviewGate,
+    /** The critic transport actually in use (in-app or middleman). */
+    val criticClient: CriticClient
 )
 
 object DebateIntegration {
@@ -150,7 +152,10 @@ object DebateIntegration {
         config: DebateConfig,
         scope: CoroutineScope,
         sourceRoot: File = application.filesDir,
-        proposalGenerator: ProposalGenerator? = null
+        proposalGenerator: ProposalGenerator? = null,
+        // In-app mode passes InAppCriticClient; default keeps the
+        // middleman transports (options 1/2) available unchanged.
+        criticClient: CriticClient = MiddlemanCriticClient(config.middlemanBaseUrl)
     ): DebateInstallation {
         installation?.let { return it }
         val context: Context = application.applicationContext
@@ -168,7 +173,7 @@ object DebateIntegration {
             config = config,
             debateStore = store,
             taskQueue = taskQueue,
-            criticClient = MiddlemanCriticClient(config.middlemanBaseUrl),
+            criticClient = criticClient,
             codeApplier = SearchReplaceFileApplier(sourceRoot),
             testRunner = OnDeviceTestRunner(sourceRoot),
             scope = scope,
@@ -186,7 +191,8 @@ object DebateIntegration {
             stopController = stopController,
             costTracker = costTracker,
             modeSelector = modeSelector,
-            changeReviewGate = changeReviewGate
+            changeReviewGate = changeReviewGate,
+            criticClient = criticClient
         )
         installation = built
         DebateServiceLocator.orchestratorProvider = { orchestrator }

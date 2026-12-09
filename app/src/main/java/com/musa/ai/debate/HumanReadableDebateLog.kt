@@ -97,7 +97,7 @@ data class HumanDebateLogItem(
         appendLine("ماذا اقترح موسى؟ $musaProposal")
         appendLine("على ماذا اعترض جيمناي؟ $geminiObjection")
         appendLine(
-            "هل وافق ChatGPT؟ " + when (chatGptAgreed) {
+            "هل وافق الناقد المحلي (Qwen)؟ " + when (chatGptAgreed) {
                 true -> "نعم"
                 false -> "لا"
                 null -> "لا توجد إجابة (تعذّر الوصول إليه في هذه الجولة)"
@@ -164,7 +164,7 @@ object HumanReadableDebateLog {
             if (unknownCostCalls > 0) add("$unknownCostCalls مكالمة بتكلفة مجهولة (لم يرسل المزوّد التكلفة)")
             if (merged == null) add("لا يوجد قرار دمج مسجّل لهذه الجولة")
             if (geminiPosition.startsWith("NO_CRITIQUE")) add("موقف جيمناي مجهول — تعذّر الوصول إليه")
-            if (chatGptPosition.startsWith("NO_CRITIQUE")) add("موقف ChatGPT مجهول — تعذّر الوصول إليه")
+            if (chatGptPosition.startsWith("NO_CRITIQUE")) add("موقف الناقد المحلي (Qwen) مجهول — تعذّر الوصول إليه")
             if (pendingReview) add("تغييرات مقترحة بانتظار مراجعتك وقرارك")
         }.ifEmpty { listOf("لا شيء") }.joinToString("; ")
         return HumanDebateLogItem(
