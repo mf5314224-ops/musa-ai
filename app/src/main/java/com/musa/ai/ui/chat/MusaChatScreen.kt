@@ -60,6 +60,7 @@ fun MusaChatScreen(
     onOpenVoice: () -> Unit = {},
     onOpenDashboard: () -> Unit = {},
     onOpenAgents: () -> Unit = {},
+    onOpenDebate: () -> Unit = {},
     onCorrect: (Long, String) -> Unit = { _, _ -> },
     onSelectModel: (ModelInfo) -> Unit = {},
     onThinkingChange: (Boolean) -> Unit = {},
@@ -87,6 +88,7 @@ fun MusaChatScreen(
                 onOpenMemory = onOpenMemory,
                 onOpenDashboard = onOpenDashboard,
                 onOpenAgents = onOpenAgents,
+                onOpenDebate = onOpenDebate,
                 onPhoneControl = {
                     onSuggestion("ما المهام التي تستطيع تنفيذها على هاتفي؟")
                 },
