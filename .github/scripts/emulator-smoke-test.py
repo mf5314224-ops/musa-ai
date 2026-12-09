@@ -111,6 +111,8 @@ def dump_ui():
 
 def find_node(root, *needles):
     """First node whose text or content-desc contains any needle."""
+    if root is None:
+        return None
     for node in root.iter("node"):
         hay = (node.get("text") or "") + "\n" + (node.get("content-desc") or "")
         if any(n in hay for n in needles):
