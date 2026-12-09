@@ -99,8 +99,13 @@ def screencap(out_dir, name):
 
 
 def dump_ui():
-    adb("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=60)
-    adb("pull", "/sdcard/window_dump.xml", "/tmp/window_dump.xml", timeout=60)
+    for attempt in range(5):
+        adb("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=60)
+        adb("pull", "/sdcard/window_dump.xml", "/tmp/window_dump.xml", timeout=60)
+        try:
+            return ET.parse("/tmp/window_dump.xml").getroot()
+        except Exception:
+            time.sleep(5)
     return ET.parse("/tmp/window_dump.xml").getroot()
 
 
