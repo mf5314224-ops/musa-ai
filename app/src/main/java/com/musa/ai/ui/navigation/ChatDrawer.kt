@@ -23,10 +23,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.musa.ai.SwipeTabs
 
 /**
  * Musa Conversational UI — side drawer (Phase 2).
@@ -62,6 +68,11 @@ fun ChatDrawer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Nav batch1 #101: bottom search filters saved conversations by title.
+    var query by remember { mutableStateOf("") }
+    val visibleIds = savedConversationIds.filter { id ->
+        query.isBlank() || (savedConversationTitles[id] ?: "").contains(query.trim(), ignoreCase = true)
+    }
     ModalDrawerSheet(modifier = modifier) {
         Column(
             modifier = Modifier
@@ -79,76 +90,47 @@ fun ChatDrawer(
             )
         }
         HorizontalDivider()
-        NavigationDrawerItem(
-            label = { Text("محادثة جديدة") },
-            selected = false,
-            onClick = { onClose(); onNewChat() },
-            icon = { Icon(Icons.Filled.Add, contentDescription = null) }
-        )
-        NavigationDrawerItem(
-            label = { Text("بحث في المحادثات") },
-            selected = false,
-            onClick = { /* no backend yet — see KDoc */ },
-            icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            badge = {
-                Text("قريباً", style = MaterialTheme.typography.labelSmall)
+        // Nav batch2 #61/#66: swipe between conversations and tools tabs.
+        SwipeTabs(tabs = listOf("المحادثات", "الأدوات")) { tab ->
+            Column {
+                if (tab == 0) {
+                    NavigationDrawerItem(
+                        label = { Text("محادثة جديدة") },
+                        selected = false,
+                        onClick = { onClose(); onNewChat() },
+                        icon = { Icon(Icons.Filled.Add, contentDescription = null) }
+                    )
+                    Text("المحادثات المحفوظة", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    visibleIds.take(10).forEachIndexed { index, id ->
+                        NavigationDrawerItem(label = { Text(savedConversationTitles[id]?.takeIf { it.isNotBlank() } ?: "محادثة ${index + 1}", maxLines = 1) }, selected = false, onClick = { onClose(); onOpenConversation(id) }, icon = { Icon(Icons.Filled.History, contentDescription = null) })
+                    }
+                    // Nav batch1 #101: bottom search stays at the bottom.
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("ابحث في المحادثات…") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "بحث") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                } else {
+                    NavigationDrawerItem(
+                        label = { Text("مساحات موسى") },
+                        selected = false,
+                        onClick = { /* no backend yet — see KDoc */ },
+                        icon = { Icon(Icons.Filled.GridView, contentDescription = null) },
+                        badge = { Text("قريباً", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    NavigationDrawerItem(label = { Text("الذاكرة") }, selected = false, onClick = { onClose(); onOpenMemory() }, icon = { Icon(Icons.Filled.Memory, contentDescription = null) })
+                    NavigationDrawerItem(label = { Text("لوحة الإثبات والأداء") }, selected = false, onClick = { onClose(); onOpenDashboard() }, icon = { Icon(Icons.Filled.Assessment, contentDescription = null) })
+                    NavigationDrawerItem(label = { Text("الوكلاء الحاضنة") }, selected = false, onClick = { onClose(); onOpenAgents() }, icon = { Icon(Icons.Filled.SmartToy, contentDescription = null) })
+                    NavigationDrawerItem(label = { Text("المناظرة") }, selected = false, onClick = { onClose(); onOpenDebate() }, icon = { Icon(Icons.Filled.Forum, contentDescription = null) })
+                    NavigationDrawerItem(label = { Text("النافذة الحية") }, selected = false, onClick = { onClose(); onOpenLiveWindow() }, icon = { Icon(Icons.Filled.LiveTv, contentDescription = null) })
+                    NavigationDrawerItem(label = { Text("التحكم في الهاتف") }, selected = false, onClick = { onClose(); onPhoneControl() }, icon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) })
+                    NavigationDrawerItem(label = { Text("الإعدادات") }, selected = false, onClick = { onClose(); onOpenSettings() }, icon = { Icon(Icons.Filled.Settings, contentDescription = null) })
+                }
             }
-        )
-        NavigationDrawerItem(
-            label = { Text("مساحات موسى") },
-            selected = false,
-            onClick = { /* no backend yet — see KDoc */ },
-            icon = { Icon(Icons.Filled.GridView, contentDescription = null) },
-            badge = {
-                Text("قريباً", style = MaterialTheme.typography.labelSmall)
-            }
-        )
-        NavigationDrawerItem(
-            label = { Text("الذاكرة") },
-            selected = false,
-            onClick = { onClose(); onOpenMemory() },
-            icon = { Icon(Icons.Filled.Memory, contentDescription = null) }
-        )
-        NavigationDrawerItem(
-            label = { Text("لوحة الإثبات والأداء") },
-            selected = false,
-            onClick = { onClose(); onOpenDashboard() },
-            icon = { Icon(Icons.Filled.Assessment, contentDescription = null) }
-        )
-        NavigationDrawerItem(
-            label = { Text("الوكلاء الحاضنة") },
-            selected = false,
-            onClick = { onClose(); onOpenAgents() },
-            icon = { Icon(Icons.Filled.SmartToy, contentDescription = null) }
-        )
-        NavigationDrawerItem(
-            label = { Text("المناظرة") },
-            selected = false,
-            onClick = { onClose(); onOpenDebate() },
-            icon = { Icon(Icons.Filled.Forum, contentDescription = null) }
-        )
-        NavigationDrawerItem(
-            label = { Text("النافذة الحية") },
-            selected = false,
-            onClick = { onClose(); onOpenLiveWindow() },
-            icon = { Icon(Icons.Filled.LiveTv, contentDescription = null) }
-        )
-        NavigationDrawerItem(
-            label = { Text("التحكم في الهاتف") },
-            selected = false,
-            onClick = { onClose(); onPhoneControl() },
-            icon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) }
-        )
-        Text("المحادثات المحفوظة", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        savedConversationIds.take(10).forEachIndexed { index, id ->
-            NavigationDrawerItem(label = { Text(savedConversationTitles[id]?.takeIf { it.isNotBlank() } ?: "محادثة ${index + 1}", maxLines = 1) }, selected = false, onClick = { onClose(); onOpenConversation(id) }, icon = { Icon(Icons.Filled.History, contentDescription = null) })
         }
-        NavigationDrawerItem(
-            label = { Text("الإعدادات") },
-            selected = false,
-            onClick = { onClose(); onOpenSettings() },
-            icon = { Icon(Icons.Filled.Settings, contentDescription = null) }
-        )
         Spacer(modifier = Modifier.height(16.dp))
     }
 }
