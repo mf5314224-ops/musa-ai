@@ -102,10 +102,18 @@ private data class PendingApproval(
     val reason: String
 )
 
+private data class AgentTask(
+    val id: String,
+    val target: String,
+    val text: String,
+    val stopped: Boolean
+)
+
 private data class AgentsSnapshot(
     val updated: String = "",
     val agents: List<AgentPresence> = emptyList(),
     val approvals: List<PendingApproval> = emptyList(),
+    val tasks: List<AgentTask> = emptyList(),
     val latestResultName: String = "",
     val latestResultText: String = "",
     val stopActive: Boolean = false,
@@ -217,10 +225,34 @@ private fun readSnapshot(): AgentsSnapshot {
     } catch (e: Exception) {
         // No results dir yet — normal.
     }
+    val tasks = mutableListOf<AgentTask>()
+    try {
+        File(dir, "orders").listFiles { f -> f.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.take(20)
+            ?.forEach { f ->
+                val id = f.name.removeSuffix(".json")
+                try {
+                    val o = JSONObject(f.readText())
+                    tasks += AgentTask(
+                        id = o.optString("id", id),
+                        target = o.optString("target"),
+                        text = o.optString("text").take(200),
+                        stopped = File(dir, "stops/$id.stop").exists()
+                    )
+                } catch (e: Exception) {
+                    tasks += AgentTask(id, "", f.readText().take(200),
+                        File(dir, "stops/$id.stop").exists())
+                }
+            }
+    } catch (e: Exception) {
+        // No orders dir yet — normal.
+    }
     return AgentsSnapshot(
         updated = updated,
         agents = agents,
         approvals = approvals,
+        tasks = tasks,
         latestResultName = resultName,
         latestResultText = resultText,
         stopActive = File(dir, "STOP").exists(),
@@ -256,6 +288,17 @@ private fun writeVerdict(id: String, approved: Boolean): Boolean {
     return try {
         val dir = File(AgentsDir, "approvals").apply { mkdirs() }
         File(dir, "$id.verdict").writeText(if (approved) "approved" else "rejected")
+        true
+    } catch (e: Exception) {
+        false
+    }
+}
+
+private fun setTaskStop(id: String, active: Boolean): Boolean {
+    return try {
+        val dir = File(AgentsDir, "stops").apply { mkdirs() }
+        val stop = File(dir, "$id.stop")
+        if (active) stop.writeText("stop\n") else stop.delete()
         true
     } catch (e: Exception) {
         false
@@ -494,6 +537,52 @@ fun AgentsScreen(onBack: () -> Unit) {
                                     refreshTick++
                                 }
                             }) { Text("رفض") }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // ---- Tasks with per-task stop ------------------------------------
+        if (snapshot.tasks.isNotEmpty()) {
+            Text("المهام", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.height(6.dp))
+            snapshot.tasks.forEach { task ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(task.id, fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (task.text.isNotBlank()) Text(task.text, fontSize = 14.sp)
+                        Spacer(Modifier.height(8.dp))
+                        if (task.stopped) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("متوقفة", color = MaterialTheme.colorScheme.error)
+                                OutlinedButton(onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            setTaskStop(task.id, false)
+                                        }
+                                        refreshTick++
+                                    }
+                                }) { Text("استئناف") }
+                            }
+                        } else {
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        setTaskStop(task.id, true)
+                                    }
+                                    notice = if (ok) "تم إيقاف المهمة."
+                                    else "تعذر إيقاف المهمة."
+                                    refreshTick++
+                                }
+                            }) { Text("إيقاف هذه المهمة") }
                         }
                     }
                 }
