@@ -3,6 +3,7 @@ package com.musa.ai.ui.chat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.imePadding
@@ -18,7 +19,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.musa.ai.AdaptiveSidebarLayout
 import com.musa.ai.ChatUiState
+import com.musa.ai.CollapsedProcessRow
+import com.musa.ai.ProcessStep
+import com.musa.ai.QueueInterruptBar
+import com.musa.ai.ShareCard
 import com.musa.ai.ModelInfo
 import com.musa.ai.Role
 import com.musa.ai.cloud.CloudModels
@@ -68,7 +74,10 @@ fun MusaChatScreen(
     onSuggestion: (String) -> Unit = {},
     // C-033 — pick a cloud model from the picker (default no-op).
     onSelectCloudModel: (String) -> Unit = {},
-    onOpenConversation: (String) -> Unit = {}
+    onOpenConversation: (String) -> Unit = {},
+    onSendQueuedNow: (Long) -> Unit = {},
+    onRemoveQueued: (Long) -> Unit = {},
+    onInterrupt: () -> Unit = {}
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -102,6 +111,21 @@ fun MusaChatScreen(
             )
         }
     ) {
+        AdaptiveSidebarLayout(sidebar = {
+            ChatDrawer(
+                onNewChat = onNewChat,
+                savedConversationIds = state.savedConversationIds,
+                onOpenConversation = onOpenConversation,
+                onOpenMemory = onOpenMemory,
+                onOpenDashboard = onOpenDashboard,
+                onOpenAgents = onOpenAgents,
+                onOpenDebate = onOpenDebate,
+                onOpenLiveWindow = onOpenLiveWindow,
+                onPhoneControl = { onSuggestion("ما المهام التي تستطيع تنفيذها على هاتفي؟") },
+                onOpenSettings = onOpenSettings,
+                onClose = {}
+            )
+        }) {
         Scaffold(
             topBar = {
                 ChatTopBar(
@@ -149,10 +173,31 @@ fun MusaChatScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                QueueInterruptBar(
+                    queued = state.queuedMessages,
+                    isGenerating = state.isGenerating,
+                    onSendNow = { onSendQueuedNow(it.id) },
+                    onRemove = { onRemoveQueued(it.id) },
+                    onInterrupt = onInterrupt
+                )
+                if (state.checklist.isNotEmpty()) {
+                    CollapsedProcessRow(
+                        title = "خطوات التنفيذ",
+                        steps = state.checklist.map { ProcessStep(it.text, done = it.status == "DONE", failed = it.status == "FAILED") },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+                if (!state.isGenerating) {
+                    state.messages.lastOrNull { it.role == Role.MODEL && it.text.isNotBlank() }?.let { last ->
+                        ShareCard(title = "آخر رد من موسى", body = last.text,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                    }
+                }
                 if (state.isGenerating) {
                     TaskProgressCard(state = state)
                 }
             }
+        }
         }
     }
 
