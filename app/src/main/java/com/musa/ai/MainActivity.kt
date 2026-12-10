@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -70,6 +71,18 @@ fun MusaApp() {
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
             ) {
+              // Nav batch2 #181-#200: swipe back from anywhere on a
+              // sub-screen returns to chat (same as system Back above).
+              Box(
+                modifier = Modifier.fillMaxSize().swipeBackAnywhere(
+                    enabled = showingSubScreen
+                ) {
+                    vm.toggleSettings(false); vm.toggleMemory(false)
+                    vm.toggleVoice(false); vm.toggleDashboard(false)
+                    vm.toggleAgents(false); vm.toggleDebate(false)
+                    vm.toggleLiveWindow(false)
+                }
+              ) {
                 when {
                     // Phase 3.0 — voice first, then dashboard: both stay
                     // visible even while a benchmark nav task toggles
@@ -175,6 +188,7 @@ fun MusaApp() {
                         onInterrupt = { vm.interruptGeneration() }
                     )
                 }
+              }
             }
         }
     }
