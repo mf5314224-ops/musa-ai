@@ -520,15 +520,31 @@ fun AgentsScreen(onBack: () -> Unit) {
                             )
                         }
                         Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
+                        if (snapshot.stopActive) {
+                            SaysWhyGray(
+                                title = "الموافقة موقوفة دلوقتي",
+                                reason = "الإيقاف الطارئ مفعّل — ألغه الأول عشان الوكلاء يشتغلوا."
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        // Safety trio: approving a command needs a deliberate
+                        // slide; rejecting stays one tap (safe direction).
+                        SlideToConfirm(
+                            text = "اسحب للموافقة على التنفيذ",
+                            onConfirmed = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
                                         writeVerdict(approval.id, true)
                                     }
                                     refreshTick++
                                 }
-                            }) { Text("موافقة") }
+                            }
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             OutlinedButton(onClick = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
@@ -537,6 +553,7 @@ fun AgentsScreen(onBack: () -> Unit) {
                                     refreshTick++
                                 }
                             }) { Text("رفض") }
+                            InstantCopyButton(textToCopy = approval.command, label = "نسخ الأمر")
                         }
                     }
                 }
@@ -719,15 +736,20 @@ fun AgentsScreen(onBack: () -> Unit) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmStop = false
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) { setStop(true) }
-                        notice = if (ok) "تم تفعيل الإيقاف الطارئ."
-                        else "تعذر تفعيل الإيقاف."
-                        refreshTick++
+                // Safety trio: stopping every agent needs press-and-hold.
+                HoldToFillButton(
+                    text = "اضغط مطولاً — أوقف الكل",
+                    modifier = Modifier.width(220.dp),
+                    onConfirmed = {
+                        confirmStop = false
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) { setStop(true) }
+                            notice = if (ok) "تم تفعيل الإيقاف الطارئ."
+                            else "تعذر تفعيل الإيقاف."
+                            refreshTick++
+                        }
                     }
-                }) { Text("أوقف الكل") }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { confirmStop = false }) { Text("إلغاء") }

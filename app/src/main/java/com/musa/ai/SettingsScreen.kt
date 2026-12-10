@@ -351,12 +351,28 @@ fun SettingsScreen(
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
-            ControlTiersCard(selected = state.controlTier, onSelect = onControlTierChange)
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                ControlTiersCard(selected = state.controlTier, onSelect = onControlTierChange)
+            }
             Spacer(modifier = Modifier.height(12.dp))
             HonorBackgroundGuidanceCard()
             Spacer(modifier = Modifier.height(12.dp))
-            Button(onClick = { ControlChannelService.start(context) }, modifier = Modifier.fillMaxWidth()) { Text("تشغيل قناة التحكم الدائمة") }
-            OutlinedButton(onClick = { ControlChannelService.stop(context) }, modifier = Modifier.fillMaxWidth()) { Text("إيقاف قناة التحكم") }
+            StatusBanner(
+                text = "قناة التحكم الدائمة تخلي موسى يوصل لهاتفك بسرعة. إيقافها يحتاج ضغط مطول عشان ما تتقفلش بالغلط.",
+                kind = BannerKind.INFO
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            BouncyButton(
+                text = "تشغيل قناة التحكم الدائمة",
+                onClick = { ControlChannelService.start(context) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            // Safety trio: stopping the control channel is deliberate.
+            HoldToFillButton(
+                text = "اضغط مطولاً — إيقاف قناة التحكم",
+                onConfirmed = { ControlChannelService.stop(context) }
+            )
 
             Divider(modifier = Modifier.padding(vertical = 16.dp))
             SectionTitle("النماذج السحابية المجانية (اختياري)")
