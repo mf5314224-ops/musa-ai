@@ -3,6 +3,7 @@ package com.musa.ai
 import com.musa.ai.data.ChatHistoryStore
 import com.musa.ai.data.ChatMessageDao
 import com.musa.ai.data.ChatMessageEntity
+import com.musa.ai.data.ConversationTitleRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -84,6 +85,14 @@ class ChatHistoryStoreTest {
             rows.values.groupBy { it.conversationId }
                 .entries.sortedByDescending { (_, rs) -> rs.maxOf { it.createdAtMs } }
                 .map { it.key }
+
+        override suspend fun getConversationTitles(): List<ConversationTitleRow> =
+            rows.values.filter { it.role == "USER" }
+                .groupBy { it.conversationId }
+                .values.map { rs ->
+                    val first = rs.minBy { it.id }
+                    ConversationTitleRow(first.conversationId, first.text)
+                }
 
         override suspend fun updateText(id: Long, text: String): Int {
             val row = rows[id] ?: return 0
