@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.musa.ai.ChatMessage
+import com.musa.ai.HoldShortcutBox
 import com.musa.ai.Role
 
 /**
@@ -28,9 +30,10 @@ fun MessageList(
     messages: List<ChatMessage>,
     onCorrect: (Long, String) -> Unit,
     onRetry: (() -> Unit)?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState? = null
 ) {
-    val listState = rememberLazyListState()
+    val listState = listState ?: rememberLazyListState()
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
@@ -44,14 +47,17 @@ fun MessageList(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(messages, key = { it.id }) { message ->
-            if (message.role == Role.USER) {
-                UserMessage(message)
-            } else {
-                AssistantMessage(
-                    message = message,
-                    onCorrect = onCorrect,
-                    onRetry = onRetry
-                )
+            // Nav batch1 #143: long-press any message for shortcuts (copy).
+            HoldShortcutBox(text = message.text) {
+                if (message.role == Role.USER) {
+                    UserMessage(message)
+                } else {
+                    AssistantMessage(
+                        message = message,
+                        onCorrect = onCorrect,
+                        onRetry = onRetry
+                    )
+                }
             }
         }
         item { Spacer(modifier = Modifier.height(8.dp)) }
