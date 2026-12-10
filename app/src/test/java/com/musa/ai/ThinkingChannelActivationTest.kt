@@ -25,12 +25,20 @@ class ThinkingChannelActivationTest {
 
     @Test
     fun channelsForThinkingEnabledReturnsThoughtChannel() {
-        assertEquals(listOf("thought"), ThinkingChannelBudget.channelsForThinking(true))
+        // channelsForThinking returns List<Channel> (litertlm-android
+        // 0.19.1 ConversationConfig.channels), NOT List<String>: the old
+        // assertion compared listOf("thought") against a list holding one
+        // Channel object, which can never be equal.
+        val channels = ThinkingChannelBudget.channelsForThinking(true)
+        assertEquals(1, channels.size)
+        assertEquals("thought", channels[0].channelName)
+        assertEquals("<think>", channels[0].start)
+        assertEquals("</think>", channels[0].end)
     }
 
     @Test
     fun channelsForThinkingDisabledReturnsEmptyList() {
-        assertEquals(emptyList<String>(), ThinkingChannelBudget.channelsForThinking(false))
+        assertTrue(ThinkingChannelBudget.channelsForThinking(false).isEmpty())
     }
 
     @Test

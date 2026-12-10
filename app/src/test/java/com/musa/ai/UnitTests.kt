@@ -1178,8 +1178,12 @@ class ThinkParserTest {
     fun streaming_noThinkingExpected_answerStreamsImmediately() {
         val parser = ThinkStreamParser(expectThinking = false)
         val seen = stream(parser, listOf("القاهرة ", "هي ", "عاصمة مصر."))
-        assertEquals("القاهرة", seen[0])
-        assertEquals("القاهرة هي", seen[1])
+        // Streaming feed() returns the visible text verbatim (only
+        // finish()/stripThinkBlocks trim), so the chunk's trailing space
+        // is still present mid-stream. The point of this test is that
+        // text appears immediately, not that it is trimmed.
+        assertEquals("القاهرة ", seen[0])
+        assertEquals("القاهرة هي ", seen[1])
         assertEquals("القاهرة هي عاصمة مصر.", seen.last())
     }
 

@@ -26,8 +26,11 @@ import com.musa.ai.metrics.GenerationTrace
 import com.musa.ai.metrics.MetricsSnapshot
 import com.musa.ai.ui.theme.MusaColors
 import com.musa.ai.voice.VoiceScreen
+import org.junit.Assume.assumeTrue
+import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
 
 /**
  * Renders the real app screens to PNG with Paparazzi (layoutlib, no
@@ -45,6 +48,35 @@ import org.junit.Test
  * which is what the app's screens actually read.
  */
 class PaparazziScreenshotTest {
+
+    /**
+     * No golden snapshots are committed in this repo (app/src/test/
+     * snapshots/ does not exist; CI only zips record output as an
+     * artifact), so a verify run fails all 21 tests on missing goldens
+     * and a plain testDebugUnitTest run renders through layoutlib for
+     * no assertion at all. Run only when recording (recordPaparazziDebug
+     * sets paparazzi.test.record) or when verifying against goldens that
+     * actually exist; otherwise skip instead of failing. Once the
+     * recorded snapshots are committed, verify runs automatically and
+     * this guard can be deleted.
+     */
+    // @BeforeClass, not @Before: the Paparazzi @Rule wraps @Before, so
+    // an assumption there would still pay layoutlib setup (and any
+    // layoutlib failure) before skipping.
+    companion object {
+        @BeforeClass
+        @JvmStatic
+        fun requireRecordModeOrCommittedGoldens() {
+            val recording = System.getProperty("paparazzi.test.record") == "true"
+            val verifying = System.getProperty("paparazzi.test.verify") == "true"
+            val goldens = File("src/test/snapshots/images")
+                .walkTopDown().any { it.isFile && it.extension == "png" }
+            assumeTrue(
+                "Paparazzi: skipped (not recording, and no committed goldens to verify)",
+                recording || (verifying && goldens)
+            )
+        }
+    }
 
     @get:Rule
     val paparazzi = Paparazzi(
