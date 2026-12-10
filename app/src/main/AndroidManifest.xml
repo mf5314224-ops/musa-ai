@@ -77,6 +77,10 @@
             android:name=".debate.DebateForegroundService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
+        <service
+            android:name=".ControlChannelService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
         <receiver
             android:name=".debate.DebateBootReceiver"
             android:exported="true">
