@@ -114,6 +114,7 @@ sealed class DownloadState {
 
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
+    val savedConversationIds: List<String> = emptyList(),
     val input: String = "",
     val isGenerating: Boolean = false,
     val engineState: EngineState = EngineState.NOT_LOADED,
@@ -311,7 +312,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // Correction D — seed the counter from the DB first, so
                 // even an empty newest conversation cannot reuse an id.
                 nextId = maxOf(nextId, (chatHistory.getMaxId() ?: 0L) + 1L)
-                val latestId = chatHistory.getConversationIds().firstOrNull()
+                val ids = chatHistory.getConversationIds()
+                _ui.update { it.copy(savedConversationIds = ids) }
+                val latestId = ids.firstOrNull()
                     ?: return@launch
                 currentConversationId = latestId
                 val rows = chatHistory.observeMessages(latestId).first()
@@ -664,6 +667,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * the drawer history will list. nextId stays monotonic (seeded from
      * Room's MAX(id) at launch).
      */
+
+    /** Open a saved conversation from the drawer history. */
+    fun openConversation(id: String) {
+        if (id == currentConversationId) return
+        cloudJob?.cancel(); generationJob?.cancel()
+        viewModelScope.launch {
+            try {
+                val rows = chatHistory.observeMessages(id).first()
+                if (rows.isEmpty()) return@launch
+                currentConversationId = id
+                nextId = maxOf(nextId, (chatHistory.getMaxId() ?: 0L) + 1L)
+                val restored = rows.map { row -> ChatMessage(id=row.id, role=if(row.role=="USER") Role.USER else Role.MODEL, text=row.text, isStreaming=false, source=if(row.source=="CLOUD") Source.CLOUD else Source.ON_DEVICE, hasVisibleContent=row.text.isNotEmpty()) }
+                _ui.update { it.copy(messages=restored, savedConversationIds=chatHistory.getConversationIds()) }
+                repository.newSession()
+            } catch (e: Exception) { }
+        }
+    }
+
     fun newChat() {
         // C-038 (C-033 follow-up) — leaving the conversation
         // cancels any in-flight request first: a cloud call or an

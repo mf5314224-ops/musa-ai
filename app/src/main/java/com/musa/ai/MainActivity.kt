@@ -155,6 +155,7 @@ fun MusaApp() {
                         onInputChange = { vm.setInput(it) },
                         onSend = { vm.send() },
                         onNewChat = { vm.newChat() },
+                        onOpenConversation = { vm.openConversation(it) },
                         onOpenSettings = { vm.toggleSettings(true) },
                         onOpenMemory = { vm.toggleMemory(true) },
                         onOpenVoice = { vm.toggleVoice(true) },

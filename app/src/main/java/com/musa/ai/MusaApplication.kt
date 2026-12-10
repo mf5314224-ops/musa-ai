@@ -50,6 +50,7 @@ class MusaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         installInAppDebate()
+        Thread { runCatching { CaptureCleanup.clean(this) } }.start()
     }
 
     /**
