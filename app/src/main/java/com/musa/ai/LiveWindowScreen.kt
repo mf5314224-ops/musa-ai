@@ -55,6 +55,14 @@ fun LiveWindowScreen(onBack: () -> Unit) {
             Text(treeText, Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(16.dp))
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Text("الاستلام اليدوي", style = MaterialTheme.typography.titleMedium)
+                Text("تسجيل الدخول والتحقق والدفع دايماً بإيدك أنت — الوكيل بيقف ويستناك. دوس إيقاف طارئ في أي لحظة.")
+                Text("صورة داخل صورة (PiP) والبث الفيديو الكامل: المرحلة الجاية بعد ربط Shizuku.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
         Button(
             onClick = {
                 runCatching { File("/sdcard/MusaAI/agents/STOP").writeText("stop") }

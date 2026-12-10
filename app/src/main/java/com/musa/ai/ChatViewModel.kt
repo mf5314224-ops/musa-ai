@@ -115,6 +115,7 @@ sealed class DownloadState {
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val savedConversationIds: List<String> = emptyList(),
+    val savedConversationTitles: Map<String, String> = emptyMap(),
     val input: String = "",
     val isGenerating: Boolean = false,
     val engineState: EngineState = EngineState.NOT_LOADED,
@@ -319,7 +320,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // even an empty newest conversation cannot reuse an id.
                 nextId = maxOf(nextId, (chatHistory.getMaxId() ?: 0L) + 1L)
                 val ids = chatHistory.getConversationIds()
-                _ui.update { it.copy(savedConversationIds = ids) }
+                val titles = chatHistory.getConversationTitles()
+                _ui.update { it.copy(savedConversationIds = ids, savedConversationTitles = titles) }
                 val latestId = ids.firstOrNull()
                     ?: return@launch
                 currentConversationId = latestId
@@ -707,7 +709,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 currentConversationId = id
                 nextId = maxOf(nextId, (chatHistory.getMaxId() ?: 0L) + 1L)
                 val restored = rows.map { row -> ChatMessage(id=row.id, role=if(row.role=="USER") Role.USER else Role.MODEL, text=row.text, isStreaming=false, source=if(row.source=="CLOUD") Source.CLOUD else Source.ON_DEVICE, hasVisibleContent=row.text.isNotEmpty()) }
-                _ui.update { it.copy(messages=restored, savedConversationIds=chatHistory.getConversationIds()) }
+                val ids2 = chatHistory.getConversationIds(); val titles2 = chatHistory.getConversationTitles()
+                _ui.update { it.copy(messages=restored, savedConversationIds=ids2, savedConversationTitles=titles2) }
                 repository.newSession()
             } catch (e: Exception) { }
         }
