@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ChatDrawer(
     onNewChat: () -> Unit,
+    savedConversationIds: List<String> = emptyList(),
+    onOpenConversation: (String) -> Unit = {},
     onOpenMemory: () -> Unit,
     onOpenDashboard: () -> Unit,
     onOpenAgents: () -> Unit = {},
@@ -136,15 +138,10 @@ fun ChatDrawer(
             onClick = { onClose(); onPhoneControl() },
             icon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) }
         )
-        NavigationDrawerItem(
-            label = { Text("الأخيرة") },
-            selected = false,
-            onClick = { /* no backend yet — see KDoc */ },
-            icon = { Icon(Icons.Filled.History, contentDescription = null) },
-            badge = {
-                Text("قريباً", style = MaterialTheme.typography.labelSmall)
-            }
-        )
+        Text("المحادثات المحفوظة", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        savedConversationIds.take(10).forEachIndexed { index, id ->
+            NavigationDrawerItem(label = { Text("محادثة ${index + 1}") }, selected = false, onClick = { onClose(); onOpenConversation(id) }, icon = { Icon(Icons.Filled.History, contentDescription = null) })
+        }
         NavigationDrawerItem(
             label = { Text("الإعدادات") },
             selected = false,
