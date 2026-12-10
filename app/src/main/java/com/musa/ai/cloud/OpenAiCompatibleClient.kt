@@ -2,6 +2,9 @@ package com.musa.ai.cloud
 
 import com.musa.ai.GeminiHttpException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,6 +70,23 @@ class OpenAiCompatibleCloudClient(
         return CloudCallOutcome.Failure(lastError, modelId, elapsed(), attempts)
     }
 
+
+    /** SSE streaming: emits content deltas as they arrive. */
+    fun generateStreaming(apiKey: String, modelId: String, prompt: String, history: List<Pair<String,String>>): Flow<String> = flow {
+        val model = CloudModels.byId(modelId) ?: return@flow
+        if (apiKey.isBlank() || model.provider == CloudProvider.GEMINI) return@flow
+        val conn = URL(endpointFor(model.provider)).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"; conn.setRequestProperty("Content-Type","application/json")
+        conn.setRequestProperty("Authorization","Bearer $apiKey"); conn.setRequestProperty("Accept","text/event-stream")
+        conn.connectTimeout = 30_000; conn.readTimeout = READ_TIMEOUT_MS; conn.doOutput = true
+        val body = JSONObject(buildRequestJson(model.id,prompt,history)).put("stream",true).toString()
+        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        if (conn.responseCode !in 200..299) return@flow
+        conn.inputStream.bufferedReader().useLines { lines ->
+            for (line in lines) { val delta = parseSseDelta(line); if (delta.isNotEmpty()) emit(delta) }
+        }
+    }.flowOn(Dispatchers.IO)
+
     companion object {
         const val MAX_ATTEMPTS = 2
         const val READ_TIMEOUT_MS = 35_000
@@ -104,6 +124,13 @@ class OpenAiCompatibleCloudClient(
                 .put("max_tokens", 2048)
                 .put("temperature", 0.7)
                 .toString()
+        }
+
+
+        fun parseSseDelta(line: String): String {
+            val t = line.trim(); if (!t.startsWith("data:")) return ""
+            val data = t.removePrefix("data:").trim(); if (data == "[DONE]") return ""
+            return try { JSONObject(data).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content","") ?: "" } catch (e: Exception) { "" }
         }
 
         fun parseReply(json: String): String {
