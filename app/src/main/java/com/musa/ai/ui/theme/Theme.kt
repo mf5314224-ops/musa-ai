@@ -61,11 +61,12 @@ private val MusaDarkColors = darkColorScheme(
 @Composable
 fun MusaTheme(
     darkTheme: Boolean = true,
+    seed: Color? = null,
     content: @Composable () -> Unit
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(
-            colorScheme = if (darkTheme) MusaDarkColors else MusaLightColors,
+            colorScheme = (if (darkTheme) MusaDarkColors else MusaLightColors).let { if (seed == null) it else it.copy(primary = seed, secondary = seed) },
             typography = MusaTypography,
             content = content
         )
