@@ -311,10 +311,17 @@ object ModelManager {
                     continue
                 }
                 if (code == HttpURLConnection.HTTP_OK && resumeFrom > 0) {
-                    // Server ignored the Range: restart from zero.
+                    // Server ignored the Range and is already sending the
+                    // full body from byte 0 in THIS response: discard the
+                    // stale .part and consume this body from zero instead
+                    // of throwing it away and re-requesting (the old code
+                    // `continue`d, so one download cost two requests and
+                    // ModelManagerResumeTest.serverIgnoringRangeRestartsClean
+                    // saw requestCount == 2). Falling through is safe:
+                    // resumeFrom == 0 makes the write below truncate
+                    // (append = false) and total = Content-Length.
                     tmp.delete()
                     resumeFrom = 0L
-                    continue
                 }
                 if (code !in 200..299) {
                     throw IllegalStateException(
