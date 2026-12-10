@@ -1,5 +1,8 @@
 package com.musa.ai.ui.chat
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.musa.ai.CollapsingTitle
 import com.musa.ai.ui.components.MusaIconButton
 
 /**
@@ -39,16 +43,18 @@ fun ChatTopBar(
     modelLabel: String,
     onOpenDrawer: () -> Unit,
     onOpenModelPicker: () -> Unit,
-    onNewChat: () -> Unit
+    onNewChat: () -> Unit,
+    // Nav batch1 #1/#161: shrink model bar + title while scrolling history.
+    shrunk: Boolean = false
 ) {
     TopAppBar(
         title = {
-            Column {
-                Text(
-                    text = "موسى",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            // Nav batch2 #161: large title collapses to one line on scroll.
+            val collapse by animateFloatAsState(
+                targetValue = if (shrunk) 1f else 0f, label = "collapseTitle"
+            )
+            Column(modifier = Modifier.animateContentSize()) {
+                CollapsingTitle(title = "موسى", collapseFraction = collapse)
                 TextButton(
                     onClick = onOpenModelPicker,
                     contentPadding = PaddingValues(0.dp)
@@ -56,14 +62,14 @@ fun ChatTopBar(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = modelLabel,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Icon(
                             Icons.Filled.KeyboardArrowDown,
                             contentDescription = "تغيير النموذج",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(if (shrunk) 12.dp else 16.dp)
                         )
                     }
                 }

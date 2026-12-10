@@ -1,11 +1,9 @@
 package com.musa.ai.ui.chat
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,17 +11,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,7 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import com.musa.ai.ui.components.MusaFilledIconButton
+import com.musa.ai.AnimatedSendStopButton
+import com.musa.ai.GrowMenu
+import com.musa.ai.GrowMenuItem
 import com.musa.ai.ui.components.MusaIconButton
 
 /**
@@ -66,6 +61,7 @@ fun MessageComposer(
     onOpenVoice: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onThinkingChange: (Boolean) -> Unit,
+    onStop: () -> Unit = {},
     modifier: Modifier = Modifier,
     // Fix 3 — the Thinking switch is disabled on models that are not
     // thinking-capable (Qwen3 0.6B).
@@ -78,6 +74,25 @@ fun MessageComposer(
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 4.dp
     ) {
+      Column {
+        // Nav batch2 #41: (+) grows into its menu in place above composer.
+        if (showTools) {
+            GrowMenu(
+                title = "أدوات",
+                expanded = true,
+                onExpandedChange = { showTools = it },
+                items = listOf(
+                    GrowMenuItem("اختيار النموذج") { onOpenModelPicker() },
+                    GrowMenuItem("المحادثة الصوتية") { onOpenVoice() },
+                    GrowMenuItem(
+                        label = "التفكير قبل الإجابة",
+                        hint = if (thinkingEnabled) "مفعّل" else "متوقف",
+                        enabled = thinkingCapable
+                    ) { onThinkingChange(!thinkingEnabled) }
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -87,7 +102,7 @@ fun MessageComposer(
             MusaIconButton(
                 icon = Icons.Filled.Add,
                 contentDescription = "أدوات",
-                onClick = { showTools = true }
+                onClick = { showTools = !showTools }
             )
             OutlinedTextField(
                 value = input,
@@ -114,101 +129,14 @@ fun MessageComposer(
                 onClick = onOpenVoice
             )
             Spacer(modifier = Modifier.width(4.dp))
-            MusaFilledIconButton(
-                icon = Icons.Filled.ArrowUpward,
-                contentDescription = "إرسال",
-                onClick = onSend,
-                enabled = !isGenerating && input.isNotBlank()
+            // Nav batch1 #83: arrow morphs to stop while generating.
+            AnimatedSendStopButton(
+                isGenerating = isGenerating,
+                canSend = input.isNotBlank(),
+                onSend = onSend,
+                onStop = onStop
             )
         }
-    }
-
-    if (showTools) {
-        ToolsSheet(
-            thinkingEnabled = thinkingEnabled,
-            thinkingCapable = thinkingCapable,
-            onDismiss = { showTools = false },
-            onOpenModelPicker = {
-                showTools = false
-                onOpenModelPicker()
-            },
-            onOpenVoice = {
-                showTools = false
-                onOpenVoice()
-            },
-            onThinkingChange = onThinkingChange
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ToolsSheet(
-    thinkingEnabled: Boolean,
-    thinkingCapable: Boolean,
-    onDismiss: () -> Unit,
-    onOpenModelPicker: () -> Unit,
-    onOpenVoice: () -> Unit,
-    onThinkingChange: (Boolean) -> Unit
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
-        ) {
-            Text(
-                text = "أدوات",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenModelPicker)
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.Tune, contentDescription = null)
-                Spacer(modifier = Modifier.width(12.dp))
-                Text("اختيار النموذج", style = MaterialTheme.typography.bodyLarge)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenVoice)
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.Mic, contentDescription = null)
-                Spacer(modifier = Modifier.width(12.dp))
-                Text("المحادثة الصوتية", style = MaterialTheme.typography.bodyLarge)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "التفكير قبل الإجابة",
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    Text(
-                        "يعمل فقط مع Qwen3 1.7B",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = thinkingEnabled,
-                    onCheckedChange = onThinkingChange,
-                    enabled = thinkingCapable
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
+      }
     }
 }
