@@ -178,7 +178,10 @@ data class ChatUiState(
      */
     val recentTraces: List<GenerationTrace> = emptyList(),
     // Fix 4 — dark-mode preference (SYSTEM default: follow the system).
-    val darkMode: DarkModePreference = DarkModePreference.SYSTEM
+    val darkMode: DarkModePreference = DarkModePreference.SYSTEM,
+    val queuedMessages: List<QueuedMessage> = emptyList(),
+    val themePreset: MusaThemePreset = MusaThemePreset.OCEAN,
+    val controlTier: PhoneControlTier = PhoneControlTier.CONFIRM_SENSITIVE
 )
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -285,12 +288,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     prefs.getString("dark_mode", DarkModePreference.SYSTEM.name)
                         ?: DarkModePreference.SYSTEM.name
                 )
-            }.getOrDefault(DarkModePreference.SYSTEM)
+            }.getOrDefault(DarkModePreference.SYSTEM),
+            themePreset = runCatching { MusaThemePreset.valueOf(prefs.getString("theme_preset", MusaThemePreset.OCEAN.name) ?: MusaThemePreset.OCEAN.name) }.getOrDefault(MusaThemePreset.OCEAN),
+            controlTier = runCatching { PhoneControlTier.valueOf(prefs.getString("control_tier", PhoneControlTier.CONFIRM_SENSITIVE.name) ?: PhoneControlTier.CONFIRM_SENSITIVE.name) }.getOrDefault(PhoneControlTier.CONFIRM_SENSITIVE)
         )
     )
     val ui: StateFlow<ChatUiState> = _ui.asStateFlow()
 
     init {
+        viewModelScope.launch { _ui.collect { if (!it.isGenerating) drainQueueIfIdle() } }
         refreshDownloaded()
         refreshMemoryLists()
         restoreConversation()
@@ -354,6 +360,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun setDarkMode(mode: DarkModePreference) {
         prefs.edit().putString("dark_mode", mode.name).apply()
         _ui.update { it.copy(darkMode = mode) }
+    }
+    fun setThemePreset(p: MusaThemePreset) { prefs.edit().putString("theme_preset", p.name).apply(); _ui.update { it.copy(themePreset = p) } }
+    fun setControlTier(tier: PhoneControlTier) { prefs.edit().putString("control_tier", tier.name).apply(); _ui.update { it.copy(controlTier = tier) } }
+    fun removeQueued(id: Long) { _ui.update { it.copy(queuedMessages = it.queuedMessages.filterNot { q -> q.id == id }) } }
+    /** Instant stop: cancel in-flight generation; queued messages stay. */
+    fun interruptGeneration() {
+        cloudJob?.cancel(); generationJob?.cancel()
+        _ui.update { s -> s.copy(isGenerating = false, messages = s.messages.map { if (it.isStreaming) it.copy(isStreaming = false, text = it.text.ifBlank { "— تم الإيقاف" }) else it }) }
+    }
+    fun sendQueuedNow(id: Long) {
+        val item = _ui.value.queuedMessages.firstOrNull { it.id == id } ?: return
+        removeQueued(id); interruptGeneration()
+        _ui.update { it.copy(input = item.text) }; send()
+    }
+    private var drainingQueue = false
+    private fun drainQueueIfIdle() {
+        val s = _ui.value
+        if (drainingQueue || s.isGenerating || s.benchmarkRunning || s.queuedMessages.isEmpty()) return
+        drainingQueue = true
+        val next = s.queuedMessages.first()
+        _ui.update { it.copy(queuedMessages = it.queuedMessages.drop(1), input = next.text) }
+        drainingQueue = false; send()
     }
 
     /**
@@ -601,7 +629,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * isolation with an injected fake transport.
      */
     private val cloudClient: CloudModelClient = GeminiCloudModelClient()
-    private val openAiCloudClient: CloudModelClient = OpenAiCompatibleCloudClient()
+    private val openAiCloudClient = OpenAiCompatibleCloudClient()
 
     /**
      * C-033 — pick a cloud text-chat model (from the model picker).
@@ -767,7 +795,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val state = _ui.value
         val prompt = state.input.trim()
         // Phase 3.0 — do not interleave a chat send with a running benchmark.
-        if (prompt.isEmpty() || state.isGenerating || state.benchmarkRunning) return
+        if (prompt.isEmpty() || state.benchmarkRunning) return
+        if (state.isGenerating) { // queue instead of dropping (dsh-go idea)
+            _ui.update { it.copy(input = "", queuedMessages = it.queuedMessages + QueuedMessage(nextId++, prompt)) }
+            return
+        }
         val prevMessages = state.messages
         val userMsg = ChatMessage(id = nextId++, role = Role.USER, text = prompt)
         _ui.update { it.copy(messages = it.messages + userMsg, input = "", isGenerating = true) }
@@ -1394,6 +1426,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val client = if (CloudModels.byId(modelId)?.provider == CloudProvider.GEMINI ||
                 CloudModels.byId(modelId) == null
             ) cloudClient else openAiCloudClient
+            // SSE streaming for OpenRouter/Groq: deltas update the bubble
+            // live; empty stream falls through to one-shot generate().
+            if (client === openAiCloudClient) {
+                val started = System.currentTimeMillis(); var acc = ""
+                try {
+                    openAiCloudClient.generateStreaming(providerKey, modelId, promptRedaction.text, safeHistory)
+                        .collect { delta ->
+                            if (acc.isEmpty()) trace?.firstTokenTimeMs = System.currentTimeMillis()
+                            acc += delta
+                            val shown = redactor.inspectResponse(acc, mapping)
+                            _ui.update { s -> s.copy(messages = s.messages.map { if (it.id == modelMsg.id) it.copy(text = shown, hasVisibleContent = shown.isNotBlank()) else it }) }
+                        }
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { /* fall through */ }
+                if (acc.isNotBlank()) {
+                    val elapsed = System.currentTimeMillis() - started
+                    val text = redactor.inspectResponse(acc, mapping)
+                    val done = modelMsg.copy(text = text, isStreaming = false, stats = GenStats(elapsed, text.length), hasVisibleContent = true)
+                    _ui.update { s -> s.copy(messages = s.messages.map { if (it.id == modelMsg.id) done else it }, isGenerating = false) }
+                    viewModelScope.launch { try { chatHistory.completeAssistantMessage(modelMsg.id, done.text, statsElapsedMs = elapsed, statsChars = text.length) } catch (e: Exception) {} }
+                    trace?.cloudElapsedMs = elapsed; trace?.cloudAttempts = 1
+                    CloudLatencyLog.record(modelId, elapsed, 1); metricsStore.recordFirstResponseLatency(elapsed)
+                    trace?.rawCharCount = text.length; trace?.displayedFinalOutput = traceText(done.text)
+                    trace?.visibleCharCount = done.text.length; trace?.emptyFinal = false
+                    trace?.finishTimeMs = System.currentTimeMillis(); trace?.finishReason = "COMPLETED_SSE"
+                    trace?.let { GenerationTraceLog.add(it.toTrace()) }
+                    return@launch
+                }
+            }
             when (val outcome = client.generate(
                 providerKey, modelId, promptRedaction.text, safeHistory
             )) {

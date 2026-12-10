@@ -68,7 +68,9 @@ fun SettingsScreen(
     onProviderKeyChange: (CloudProvider, String) -> Unit = { _, _ -> },
     onHfTokenChange: (String) -> Unit,
     // Fix 4 — dark-mode preference (default {} keeps test call sites compiling).
-    onDarkModeChange: (DarkModePreference) -> Unit = {}
+    onDarkModeChange: (DarkModePreference) -> Unit = {},
+    onThemePresetChange: (MusaThemePreset) -> Unit = {},
+    onControlTierChange: (PhoneControlTier) -> Unit = {}
 ) {
     var geminiKeyDraft by remember(state.geminiKey) { mutableStateOf(state.geminiKey) }
     var openRouterKeyDraft by remember(state.openRouterKey) { mutableStateOf(state.openRouterKey) }
@@ -338,6 +340,23 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            Divider(modifier = Modifier.padding(vertical = 16.dp))
+            SectionTitle("لون التطبيق")
+            MusaThemePreset.entries.forEach { preset ->
+                Row(modifier = Modifier.fillMaxWidth().selectable(selected = state.themePreset == preset, onClick = { onThemePresetChange(preset) }, role = Role.RadioButton).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = state.themePreset == preset, onClick = { onThemePresetChange(preset) })
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(preset.labelAr, fontWeight = FontWeight.Bold, color = preset.seed)
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            ControlTiersCard(selected = state.controlTier, onSelect = onControlTierChange)
+            Spacer(modifier = Modifier.height(12.dp))
+            HonorBackgroundGuidanceCard()
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(onClick = { ControlChannelService.start(context) }, modifier = Modifier.fillMaxWidth()) { Text("تشغيل قناة التحكم الدائمة") }
+            OutlinedButton(onClick = { ControlChannelService.stop(context) }, modifier = Modifier.fillMaxWidth()) { Text("إيقاف قناة التحكم") }
 
             Divider(modifier = Modifier.padding(vertical = 16.dp))
             SectionTitle("النماذج السحابية المجانية (اختياري)")

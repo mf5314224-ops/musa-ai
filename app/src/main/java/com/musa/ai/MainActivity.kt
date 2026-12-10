@@ -65,7 +65,7 @@ fun MusaApp() {
         // Musa Conversational UI prototype (2026-12-06): MusaTheme replaces
         // the inline lightColorScheme. The old ChatScreen.kt stays intact —
         // revert by switching the else branch below back to ChatScreen(...).
-        MusaTheme(darkTheme = darkTheme) {
+        MusaTheme(darkTheme = darkTheme, seed = ui.themePreset.seed) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
@@ -126,7 +126,9 @@ fun MusaApp() {
                             vm.setProviderKey(provider, key)
                         },
                         onHfTokenChange = { vm.setHfToken(it) },
-                        onDarkModeChange = { vm.setDarkMode(it) }
+                        onDarkModeChange = { vm.setDarkMode(it) },
+                        onThemePresetChange = { vm.setThemePreset(it) },
+                        onControlTierChange = { vm.setControlTier(it) }
                     )
                     // C-047 (ChatGPT §4) — the third leg: once the user
                     // has entered the chat, a deleted last model must
@@ -167,7 +169,10 @@ fun MusaApp() {
                         onSelectModel = { vm.selectModel(it) },
                         onSelectCloudModel = { vm.selectCloudModel(it) },
                         onThinkingChange = { vm.setThinking(it) },
-                        onSuggestion = { prompt -> vm.setInput(prompt); vm.send() }
+                        onSuggestion = { prompt -> vm.setInput(prompt); vm.send() },
+                        onSendQueuedNow = { vm.sendQueuedNow(it) },
+                        onRemoveQueued = { vm.removeQueued(it) },
+                        onInterrupt = { vm.interruptGeneration() }
                     )
                 }
             }
