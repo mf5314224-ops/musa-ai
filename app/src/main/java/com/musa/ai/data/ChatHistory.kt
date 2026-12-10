@@ -109,6 +109,13 @@ interface ChatMessageDao {
     )
     suspend fun getConversationIds(): List<String>
 
+    /** First user message per conversation — drawer titles. */
+    @Query(
+        "SELECT conversationId, text FROM chat_messages WHERE role = 'USER' " +
+            "AND id IN (SELECT MIN(id) FROM chat_messages WHERE role = 'USER' GROUP BY conversationId)"
+    )
+    suspend fun getConversationTitles(): List<ConversationTitleRow>
+
     /** Throttled mid-stream text update (isStreaming stays 1). */
     @Query("UPDATE chat_messages SET text = :text WHERE id = :id")
     suspend fun updateText(id: Long, text: String): Int
@@ -131,6 +138,8 @@ interface ChatMessageDao {
  * untouched. The SQL must match [ChatMessageEntity] EXACTLY — Room
  * stores Booleans as INTEGER NOT NULL, nullable Long/Int as INTEGER.
  */
+data class ConversationTitleRow(val conversationId: String, val text: String)
+
 val MIGRATION_2_3: Migration = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL(
@@ -275,6 +284,12 @@ class ChatHistoryStore(private val dao: ChatMessageDao) {
 
     /** Conversation ids, newest first — drives restore + the drawer history. */
     suspend fun getConversationIds(): List<String> = dao.getConversationIds()
+
+    /** Drawer titles: first user message, trimmed to one short line. */
+    suspend fun getConversationTitles(): Map<String, String> =
+        dao.getConversationTitles().associate {
+            it.conversationId to it.text.replace(Regex("\\s+"), " ").trim().take(48)
+        }
 
     /** Mark rows left streaming by an app kill as finished (shown as incomplete). */
     suspend fun markInterruptedMessages() {
