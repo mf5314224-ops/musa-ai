@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 fun ChatDrawer(
     onNewChat: () -> Unit,
     savedConversationIds: List<String> = emptyList(),
+    savedConversationTitles: Map<String, String> = emptyMap(),
     onOpenConversation: (String) -> Unit = {},
     onOpenMemory: () -> Unit,
     onOpenDashboard: () -> Unit,
@@ -140,7 +141,7 @@ fun ChatDrawer(
         )
         Text("المحادثات المحفوظة", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         savedConversationIds.take(10).forEachIndexed { index, id ->
-            NavigationDrawerItem(label = { Text("محادثة ${index + 1}") }, selected = false, onClick = { onClose(); onOpenConversation(id) }, icon = { Icon(Icons.Filled.History, contentDescription = null) })
+            NavigationDrawerItem(label = { Text(savedConversationTitles[id]?.takeIf { it.isNotBlank() } ?: "محادثة ${index + 1}", maxLines = 1) }, selected = false, onClick = { onClose(); onOpenConversation(id) }, icon = { Icon(Icons.Filled.History, contentDescription = null) })
         }
         NavigationDrawerItem(
             label = { Text("الإعدادات") },
