@@ -67,7 +67,8 @@ fun MusaChatScreen(
     onThinkingChange: (Boolean) -> Unit = {},
     onSuggestion: (String) -> Unit = {},
     // C-033 — pick a cloud model from the picker (default no-op).
-    onSelectCloudModel: (String) -> Unit = {}
+    onSelectCloudModel: (String) -> Unit = {},
+    onOpenConversation: (String) -> Unit = {}
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -86,6 +87,8 @@ fun MusaChatScreen(
         drawerContent = {
             ChatDrawer(
                 onNewChat = onNewChat,
+                savedConversationIds = state.savedConversationIds,
+                onOpenConversation = onOpenConversation,
                 onOpenMemory = onOpenMemory,
                 onOpenDashboard = onOpenDashboard,
                 onOpenAgents = onOpenAgents,
