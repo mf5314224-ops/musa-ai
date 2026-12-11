@@ -58,14 +58,27 @@ import org.junit.Test
 class ModelCatalogTest {
 
     @Test
-    fun catalogHasThreeModels() {
-        assertEquals(3, ModelCatalog.ALL.size)
+    fun catalogHasFiveModels() {
+        // 5-model catalog (Round 7, 2026-12-09): QWEN35_9B, GEMMA4_E4B,
+        // QWEN35_4B, PHI4_MINI, QWEN3_4B. QWEN_06B / QWEN_17B still
+        // exist as vals in ModelCatalog but are NOT in ALL — 0.6B was
+        // removed from the catalog, so a count of 3 is stale.
+        assertEquals(5, ModelCatalog.ALL.size)
     }
 
     @Test
-    fun defaultModelIsQwen06B() {
-        assertEquals("qwen3-0.6b-nothink", ModelCatalog.DEFAULT.id)
+    fun defaultModelIsQwen35_4B() {
+        assertEquals(ModelCatalog.QWEN35_4B, ModelCatalog.DEFAULT)
+        assertEquals("qwen3.5-4b", ModelCatalog.DEFAULT.id)
         assertFalse(ModelCatalog.DEFAULT.requiresToken)
+    }
+
+    @Test
+    fun legacySmallModelsAreNotInCatalog() {
+        // The 0.6B / 1.7B vals still exist for old references, but
+        // they must never silently reappear in the picker catalog.
+        assertFalse(ModelCatalog.ALL.contains(ModelCatalog.QWEN_06B))
+        assertFalse(ModelCatalog.ALL.contains(ModelCatalog.QWEN_17B))
     }
 
     @Test
@@ -80,25 +93,51 @@ class ModelCatalogTest {
     }
 
     @Test
-    fun onlyGemmaRequiresToken() {
+    fun onlyGemmaModelsRequireToken() {
+        // Both Gemma models are license-gated (free HF token after
+        // accepting the Gemma license); every Qwen and Phi model
+        // downloads with no account and no token.
         assertTrue(ModelCatalog.GEMMA4_E2B.requiresToken)
-        assertFalse(ModelCatalog.QWEN_06B.requiresToken)
-        assertFalse(ModelCatalog.QWEN_17B.requiresToken)
+        assertTrue(ModelCatalog.GEMMA4_E4B.requiresToken)
+        assertFalse(ModelCatalog.QWEN35_9B.requiresToken)
+        assertFalse(ModelCatalog.QWEN35_4B.requiresToken)
+        assertFalse(ModelCatalog.PHI4_MINI.requiresToken)
+        assertFalse(ModelCatalog.QWEN3_4B.requiresToken)
     }
 
     @Test
-    fun byIdFallsBackToDefault() {
+    fun byIdRoundTripsEveryModel_andFallsBackToDefault() {
+        for (model in ModelCatalog.ALL) {
+            assertEquals(model, ModelCatalog.byId(model.id))
+        }
         assertEquals(ModelCatalog.DEFAULT, ModelCatalog.byId("does-not-exist"))
-        assertEquals(ModelCatalog.QWEN_17B, ModelCatalog.byId("qwen3-1.7b"))
+        // Removed models no longer resolve — they fall back to default.
+        assertEquals(ModelCatalog.DEFAULT, ModelCatalog.byId("qwen3-1.7b"))
+        assertEquals(ModelCatalog.DEFAULT, ModelCatalog.byId("qwen3-0.6b-nothink"))
     }
 
     @Test
-    fun sizesAreOrderedSmallToLarge() {
-        val sizes = ModelCatalog.ALL.map { it.sizeBytes }
-        assertEquals(sizes.sorted(), sizes)
+    fun catalogIdsAndFileNamesAreUnique() {
+        val ids = ModelCatalog.ALL.map { it.id }
+        val files = ModelCatalog.ALL.map { it.fileName }
+        assertEquals(ids.size, ids.toSet().size)
+        assertEquals(files.size, files.toSet().size)
+    }
+
+    @Test
+    fun catalogSizesArePositive_withKnownSmallestAndLargest() {
+        // ALL is intentionally NOT sorted by size (it is ordered
+        // smartest-first: 6.1, 3.7, 2.8, 3.9, 2.3 GB), so pin the
+        // extremes instead of the order — the old
+        // sizesAreOrderedSmallToLarge assertion is false for the
+        // real catalog and must not be restored.
+        for (model in ModelCatalog.ALL) {
+            assertTrue(model.id, model.sizeBytes > 0)
+        }
+        assertEquals(ModelCatalog.QWEN3_4B, ModelCatalog.ALL.minBy { it.sizeBytes })
+        assertEquals(ModelCatalog.QWEN35_9B, ModelCatalog.ALL.maxBy { it.sizeBytes })
     }
 }
-
 class TextUtilsTest {
 
     @Test
