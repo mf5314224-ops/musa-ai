@@ -21,7 +21,10 @@ import java.io.File
  * privileges to launch apps onto a VirtualDisplay — see INTEGRATION_NOTES.
  */
 @Composable
-fun LiveWindowScreen(onBack: () -> Unit) {
+fun LiveWindowScreen(
+    onBack: () -> Unit,
+    onMinimise: () -> Unit = {},
+) {
     var treeText by remember { mutableStateOf("بانتظار شجرة العناصر…") }
     var shotPath by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
@@ -40,6 +43,7 @@ fun LiveWindowScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("النافذة الحية", style = MaterialTheme.typography.headlineSmall)
+            TextButton(onClick = onMinimise) { Text("تصغير") }
             TextButton(onClick = onBack) { Text("رجوع") }
         }
         Text("ما يراه الوكيل الآن على الشاشة (يتحدث كل ثانيتين).")
