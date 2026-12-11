@@ -167,6 +167,7 @@ data class ChatUiState(
     val showDebate: Boolean = false,
     val showLiveWindow: Boolean = false,
     val showLinux: Boolean = false,
+    val showPlugins: Boolean = false,
     val metricsSnapshot: MetricsSnapshot? = null,
     val benchmarkResults: List<BenchmarkResult> = emptyList(),
     val benchmarkRunning: Boolean = false,
@@ -478,6 +479,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleLinux(show: Boolean) {
         _ui.update { it.copy(showLinux = show) }
+    }
+
+    fun togglePlugins(show: Boolean) {
+        _ui.update { it.copy(showPlugins = show) }
     }
 
     /** Phase 3.0 — reload the metrics snapshot from the ledger. */
