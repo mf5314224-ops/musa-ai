@@ -16,6 +16,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +65,8 @@ fun ChatDrawer(
     onOpenAgents: () -> Unit = {},
     onOpenDebate: () -> Unit = {},
     onOpenLiveWindow: () -> Unit = {},
+    onOpenLinux: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
     onPhoneControl: () -> Unit,
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
@@ -126,6 +130,8 @@ fun ChatDrawer(
                     NavigationDrawerItem(label = { Text("الوكلاء الحاضنة") }, selected = false, onClick = { onClose(); onOpenAgents() }, icon = { Icon(Icons.Filled.SmartToy, contentDescription = null) })
                     NavigationDrawerItem(label = { Text("المناظرة") }, selected = false, onClick = { onClose(); onOpenDebate() }, icon = { Icon(Icons.Filled.Forum, contentDescription = null) })
                     NavigationDrawerItem(label = { Text("النافذة الحية") }, selected = false, onClick = { onClose(); onOpenLiveWindow() }, icon = { Icon(Icons.Filled.LiveTv, contentDescription = null) })
+                    NavigationDrawerItem(label = { Text("لينكس") }, selected = false, onClick = { onClose(); onOpenLinux() }, icon = { Icon(Icons.Filled.Terminal, contentDescription = null) })
+                    NavigationDrawerItem(label = { Text("الإضافات") }, selected = false, onClick = { onClose(); onOpenPlugins() }, icon = { Icon(Icons.Filled.Extension, contentDescription = null) })
                     NavigationDrawerItem(label = { Text("التحكم في الهاتف") }, selected = false, onClick = { onClose(); onPhoneControl() }, icon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) })
                     NavigationDrawerItem(label = { Text("الإعدادات") }, selected = false, onClick = { onClose(); onOpenSettings() }, icon = { Icon(Icons.Filled.Settings, contentDescription = null) })
                 }
