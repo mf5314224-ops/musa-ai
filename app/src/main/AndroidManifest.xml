@@ -38,6 +38,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -86,6 +88,20 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <!-- PiP STOP receiver (LiveWindowPip.kt): non-exported on purpose —
+             the PendingIntent is created by our own app, so the system
+             delivers it with our identity. NEVER export this: an exported
+             STOP receiver would let any app stop the agents. MainActivity
+             also registers the same receiver dynamically; either
+             registration alone is enough, both together are harmless
+             (the STOP write is idempotent). Delete one if preferred. -->
+        <receiver
+            android:name=".PipStopReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.musa.ai.action.PIP_STOP" />
             </intent-filter>
         </receiver>
     </application>
