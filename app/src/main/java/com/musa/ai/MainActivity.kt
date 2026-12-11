@@ -1,5 +1,9 @@
 package com.musa.ai
 
+import android.content.Context
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -11,16 +15,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.musa.ai.ui.chat.MusaChatScreen
 import com.musa.ai.ui.theme.MusaTheme
 import com.musa.ai.voice.VoiceScreen
+
+// Linux wiring (final-wire stage): base is THIS file — the PiP
+// MainActivity already in final-wire/ (CI #213 lineage: PipStopReceiver,
+// showPlugins local state, PipLiveCard), which is NEWER than
+// nav-batch2/MainActivity.kt (195 lines) and contains everything in it
+// plus PiP + plugins. Basing on nav-batch2 would have REGRESSED PiP.
+// This edit only adds the ui.showLinux -> LinuxScreen route, BackHandler
+// and swipe-back entries. The chat/drawer ENTRY (onOpenLinux) is NOT
+// passed here yet: no such callback exists in staged
+// nav-batch2/MusaChatScreen.kt or ChatDrawer.kt — the exact one-line
+// additions needed are listed in INTEGRATION_NOTES_LINUX.md §3. Until
+// they land, the screen has no drawer/pill entry. Requires
+// ChatViewModel.showLinux/toggleLinux (patch in the same notes).
 
 val MusaBackground = Color(0xFFF4F6F9)
 val MusaCard = Color(0xFFFFFFFF)
@@ -31,11 +53,61 @@ val MusaUserBubble = Color(0xFF0E7490)
 val MusaModelBubble = Color(0xFFFFFFFF)
 
 class MainActivity : ComponentActivity() {
+    // PiP wiring (LiveWindowPip.kt, staged CI #213):
+    // PipStopReceiver is registered dynamically here (NOT_EXPORTED on
+    // API 33+). The manifest also declares it non-exported; either
+    // registration alone is enough, both together are harmless because
+    // the STOP write is idempotent — see INTEGRATION_NOTES_PIP.md §1.
+    private val pipStopReceiver = PipStopReceiver()
+
+    /** True while the system has put this activity in PiP mode. */
+    var inPip by mutableStateOf(false)
+        private set
+
+    /** True while the live-window screen is the visible route. Gates PiP entry. */
+    var liveWindowOpen by mutableStateOf(false)
+        private set
+
+    /** Called from MusaApp only, to mirror ui.showLiveWindow into [liveWindowOpen]. */
+    fun updateLiveWindowOpen(open: Boolean) {
+        liveWindowOpen = open
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(
+                pipStopReceiver,
+                IntentFilter(PIP_ACTION_STOP),
+                Context.RECEIVER_NOT_EXPORTED,
+            )
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(pipStopReceiver, IntentFilter(PIP_ACTION_STOP))
+        }
         setContent {
             MusaApp()
         }
+    }
+
+    // Home button while the live window is open -> shrink to PiP.
+    // Never auto-enters PiP from any other screen (no setAutoEnterEnabled).
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (liveWindowOpen && !inPip) enterLiveWindowPictureInPicture(this)
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipStopReceiver) }
+        super.onDestroy()
     }
 }
 
@@ -43,10 +115,23 @@ class MainActivity : ComponentActivity() {
 fun MusaApp() {
     val vm: ChatViewModel = viewModel()
     val ui by vm.ui.collectAsState()
+    // PiP state lives on the activity (onUserLeaveHint /
+    // onPictureInPictureModeChanged cannot read composable state).
+    val activity = LocalContext.current as? MainActivity
+    SideEffect { activity?.updateLiveWindowOpen(ui.showLiveWindow) }
+    val inPip = activity?.inPip == true
+    // Plugin route — LOCAL state, not a ChatViewModel flag: no
+    // showPlugins/togglePlugins exists in ChatViewModel (checked
+    // council-batch + local copies, 2026-12-11). Do NOT invent a
+    // ViewModel field here; the exact 3-file wiring snippet (ViewModel
+    // flag + MusaChatScreen onOpenPlugins + drawer entry) is in
+    // INTEGRATION_NOTES_PIP.md §3. Until it lands, this route has no
+    // entry point — it compiles and is ready, but nothing opens it.
+    var showPlugins by rememberSaveable { mutableStateOf(false) }
     // Fix 5 — system Back from a sub-screen (Settings / Memory / Voice /
     // Dashboard) returns to chat instead of leaving the app. Back from
     // the chat itself keeps the default behavior (exits the app).
-    val showingSubScreen = ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard || ui.showAgents || ui.showDebate || ui.showLiveWindow
+    val showingSubScreen = ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard || ui.showAgents || ui.showDebate || ui.showLiveWindow || showPlugins || ui.showLinux
     BackHandler(enabled = showingSubScreen) {
         vm.toggleSettings(false)
         vm.toggleMemory(false)
@@ -55,6 +140,8 @@ fun MusaApp() {
         vm.toggleAgents(false)
         vm.toggleDebate(false)
         vm.toggleLiveWindow(false)
+        vm.toggleLinux(false)
+        showPlugins = false
     }
     // Fix 4 — dark mode: SYSTEM follows the system, LIGHT / DARK force it.
     val darkTheme = when (ui.darkMode) {
@@ -71,6 +158,13 @@ fun MusaApp() {
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
             ) {
+              if (inPip) {
+                // PiP window: compact still-frame card only. The full
+                // navigation is restored automatically when PiP exits
+                // (onPictureInPictureModeChanged sets inPip = false).
+                // Honest label inside the card: still image, not video.
+                PipLiveCard()
+              } else {
               // Nav batch2 #181-#200: swipe back from anywhere on a
               // sub-screen returns to chat (same as system Back above).
               Box(
@@ -80,7 +174,7 @@ fun MusaApp() {
                     vm.toggleSettings(false); vm.toggleMemory(false)
                     vm.toggleVoice(false); vm.toggleDashboard(false)
                     vm.toggleAgents(false); vm.toggleDebate(false)
-                    vm.toggleLiveWindow(false)
+                    vm.toggleLiveWindow(false); vm.toggleLinux(false); showPlugins = false
                 }
               ) {
                 when {
@@ -112,6 +206,27 @@ fun MusaApp() {
                     )
                     ui.showLiveWindow -> LiveWindowScreen(
                         onBack = { vm.toggleLiveWindow(false) }
+                        // "تصغير" (minimise to PiP) NOT wired here:
+                        // LiveWindowScreen's signature is
+                        //   fun LiveWindowScreen(onBack: () -> Unit)
+                        // in both council-batch (74 lines) and
+                        // live-window-phase2 (66 lines) — there is no
+                        // onMinimise parameter to pass. Home-button PiP
+                        // already works via onUserLeaveHint above. For an
+                        // explicit button, first change the signature to
+                        //   fun LiveWindowScreen(
+                        //       onBack: () -> Unit,
+                        //       onMinimise: () -> Unit = {},
+                        //   )
+                        // add a "تصغير" button calling onMinimise(), then
+                        // pass onMinimise = { enterLiveWindowPictureInPicture(this) }
+                        // here. See INTEGRATION_NOTES_PIP.md §4.
+                    )
+                    ui.showLinux -> LinuxScreen(
+                        onBack = { vm.toggleLinux(false) }
+                    )
+                    showPlugins -> PluginCardsScreen(
+                        onBack = { showPlugins = false }
                     )
                     ui.showMemory -> MemoryScreen(
                         state = ui,
@@ -188,6 +303,7 @@ fun MusaApp() {
                         onInterrupt = { vm.interruptGeneration() }
                     )
                 }
+              }
               }
             }
         }
