@@ -1,5 +1,22 @@
 name: Android CI
 
+# FINAL-WIRE (staged 2026-12-11, NOT uploaded). Base: the staged
+# migration-fix android.yml (537 lines — newer than the local
+# .github/workflows/android.yml, 519 lines; diff = MigrationTest
+# retry after CI203/204 cache outage + emulator timeout 45 + TCG
+# env + emulator-boot-timeout 1200; that retry is KEPT here).
+# Changes in this file vs that base (see FINAL_TESTS_UPDATED.md):
+#  1. Unit tests run UNFILTERED (no --tests filters) + a
+#     test-count reporting step (fails on 0 executed) and a
+#     test-counts.txt artifact — a filtered green can no longer
+#     masquerade as a full gate.
+#  2. recordPaparazziDebug STAYS non-blocking (continue-on-error):
+#     no fix for its known crash was verifiable, so claiming it
+#     gates would be false. Added a PNG-count status step and a
+#     commented-out blocking verifyPaparazziDebug to enable only
+#     after goldens exist + Mahmoud approves them.
+#  3. MigrationTest retry KEPT unchanged. Nothing else moved.
+
 on:
   push:
     branches: [ main ]
@@ -349,16 +366,112 @@ jobs:
       # means; a failure stops the job (default if: success()) so no
       # APK is uploaded and no release is created.
       - name: Run MigrationTest
-        run: gradle :app:testDebugUnitTest --tests "com.musa.ai.MigrationTest" --stacktrace --no-daemon
+        # CI203/204: GitHub cache-service outage ("Our services aren't
+        # available", cache restore 400) killed this step before any
+        # test-results XML was produced — infra failure, not an
+        # assertion. One retry after a pause; a second failure still
+        # fails the gate exactly as before.
+        run: |
+          gradle :app:testDebugUnitTest --tests "com.musa.ai.MigrationTest" --stacktrace --no-daemon || {
+            echo "::warning::MigrationTest step failed once — retrying after 30s (CI203/204 cache-service outage)."
+            sleep 30
+            gradle :app:testDebugUnitTest --tests "com.musa.ai.MigrationTest" --stacktrace --no-daemon
+          }
 
-      # Gemini line review (2026-12-06): the MigrationTest step above
-      # was the ONLY test step, so the 15 new unit tests were compiled
-      # but never EXECUTED on CI. Tests now run only on CI (no phone
-      # tests), so CI must run them. F1CancelWaitTest is a top-level
-      # class in UnitTests.kt, so it needs its own --tests filter —
-      # "com.musa.ai.UnitTests" alone would not run it.
-      - name: Run unit tests (Gemini line review)
-        run: gradle :app:testDebugUnitTest --tests "com.musa.ai.UnitTests" --tests "com.musa.ai.F1CancelWaitTest" --tests "com.musa.ai.CaptureServiceStartPolicyTest" --tests "com.musa.ai.CaptureSessionTest" --tests "com.musa.ai.SessionExpiryWatchdogTest" --stacktrace --no-daemon
+      # FINAL GATE (2026-12-11, FINAL_TESTS.md §1): UNFILTERED unit
+      # run. The old step ran only five named --tests filters
+      # (UnitTests, F1CancelWaitTest, CaptureServiceStartPolicyTest,
+      # CaptureSessionTest, SessionExpiryWatchdogTest) — so a green
+      # run proved only those classes ran, while the stale
+      # ModelCatalogTest assertions (3 models / default qwen3-0.6b)
+      # sat unexecuted inside UnitTests.kt. NO --tests filter here:
+      # testDebugUnitTest runs EVERYTHING under app/src/test, which
+      # is the only way the gate can claim full coverage. Classes
+      # verified present in app/src/test (2026-12-11) and therefore
+      # covered by this step — see FINAL_TESTS_UPDATED.md §1 for the
+      # full per-file table (local counts: 388 @Test in
+      # com/musa/ai/*.kt + 25 in control/; + staged files once
+      # uploaded: FinalGateTest 8, LinuxRuntimeTest 27,
+      # PluginPipTest 24, ChatHistoryStoreTest 16, MemoryStoreTest
+      # 23, ChatIntentRouterTest 17, GateLogicTest 8,
+      # BackendFallbackTest 7):
+      #   UnitTests.kt (27 classes incl. ModelCatalogTest,
+      #   F1CancelWaitTest), MigrationTest (own step above, re-run
+      #   here too), CaptureSessionTest, CaptureServiceStartPolicyTest,
+      #   CaptureConsentGateTest, CaptureProofTest,
+      #   SessionExpiryWatchdogTest, CloudModelsTest,
+      #   ModelManagerResumeTest, C038ThinkingProofTest,
+      #   C045DeviceProofsTest, FgsSmokeVerdictTest,
+      #   ForegroundWindowPolicyTest, ForegroundWindowTimeoutTest,
+      #   HourlyWindowTelemetryTest, RearmDelayRecorderTest,
+      #   ThinkingChannelActivationTest, PaparazziScreenshotTest,
+      #   control/OcrBenchTest, control/TessDataProvisionerTest.
+      # EXPECTED FIRST-RUN RESULT: RED — until the staged
+      # ModelCatalogTest fix is uploaded AND Paparazzi is fixed
+      # (no goldens exist; Paparazzi tests fail on missing
+      # goldens). That red is the gate working, not a regression:
+      # the old filtered green hid both failures. Do NOT re-add
+      # filters to make it green.
+      - name: Run unit tests (UNFILTERED — final gate)
+        run: gradle :app:testDebugUnitTest --stacktrace --no-daemon
+
+      # FINAL GATE (2026-12-11) — executed-test counts. A green
+      # testDebugUnitTest step proves nothing by itself if a filter
+      # (or a crash before any test ran) silently executed 0 tests:
+      # this step parses every JUnit XML under
+      # app/build/test-results/testDebugUnitTest/ and prints
+      # per-class tests/failures/skipped plus the totals, writes
+      # them to test-counts.txt, and FAILS the job when 0 tests
+      # executed. It runs `if: always()` so the counts are visible
+      # even when the test step itself failed. It does NOT fail on
+      # failures > 0 — the test step already fails the job for that;
+      # this step's job is to make "ran nothing" impossible to
+      # mistake for "all green".
+      - name: Report executed-test counts (final gate)
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import sys
+          import xml.etree.ElementTree as ET
+          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml"))
+          if not files:
+              print("::error::No test-results XML found under app/build/test-results/testDebugUnitTest/ — no tests executed.")
+              sys.exit(1)
+          total = failures = skipped = 0
+          rows = []
+          for f in files:
+              try:
+                  root = ET.parse(f).getroot()
+              except ET.ParseError as e:
+                  print(f"::warning::Could not parse {f}: {e}")
+                  continue
+              for suite in root.iter("testsuite"):
+                  t = int(suite.get("tests", "0"))
+                  fa = int(suite.get("failures", "0")) + int(suite.get("errors", "0"))
+                  sk = int(suite.get("skipped", "0"))
+                  total += t; failures += fa; skipped += sk
+                  rows.append((suite.get("name", "?"), t, fa, sk))
+          print("Executed-test counts by class (from test-results XML):")
+          for name, t, fa, sk in rows:
+              print(f"  {name}: tests={t} failures={fa} skipped={sk}")
+          print(f"TOTAL: tests={total} failures={failures} skipped={skipped}")
+          with open("test-counts.txt", "w") as out:
+              for name, t, fa, sk in rows:
+                  out.write(f"{name}: tests={t} failures={fa} skipped={sk}\n")
+              out.write(f"TOTAL: tests={total} failures={failures} skipped={skipped}\n")
+          if total == 0:
+              print("::error::0 tests executed — the gate did not run. A filtered/empty run must never count as green.")
+              sys.exit(1)
+          PY
+
+      - name: Upload executed-test counts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-counts
+          path: test-counts.txt
+          if-no-files-found: warn
 
       # C-037 (Round 5) — commit-back is now a HARD GATE, not
       # best-effort. Round 4 left it `continue-on-error: true`: a
@@ -410,13 +523,47 @@ jobs:
           done
           echo "Verified: committed Room schemas are byte-identical to the tested ones."
 
-      # Non-blocking: Paparazzi 1.3.5's test reporter crashes on Gradle 8.13
-      # (NoClassDefFoundError for Gradle's internal TestFailure class) and
-      # 3 screenshot tests fail in layoutlib. The APK is the deliverable;
-      # screenshots are a visual check, not a release gate.
+      # NON-BLOCKING ON PURPOSE (2026-12-11, FINAL_TESTS.md §3):
+      # Paparazzi 1.3.5's test reporter crashes on Gradle 8.13
+      # (NoClassDefFoundError on Gradle internals) and screenshot
+      # tests fail in layoutlib, and NO goldens exist in the repo —
+      # so there is nothing for a blocking step to verify yet, and
+      # making recordPaparazziDebug blocking now would only turn a
+      # known-broken visual check into a permanent red gate. The
+      # APK is the deliverable; screenshots are a visual check, not
+      # a release gate — UNTIL the fix in staged
+      # PAPARAZZI_FIX_INVESTIGATION.md lands, goldens are recorded
+      # + committed back, and Mahmoud approves the PNGs. Do NOT
+      # remove continue-on-error before then. The status step below
+      # makes the (non-)result visible instead of silent.
       - name: Record Paparazzi screenshots
         continue-on-error: true
         run: gradle recordPaparazziDebug --stacktrace --no-daemon
+
+      # FINAL GATE (2026-12-11) — Paparazzi status report (NOT a
+      # gate). Counts the PNGs actually recorded: 0 PNGs + a green
+      # job means "screenshots were attempted and produced nothing",
+      # NOT "design verified". Runs `if: always()` so it reports
+      # even when the record step failed.
+      - name: Report Paparazzi snapshot status
+        if: always()
+        run: |
+          count="$(find app/src/test/snapshots -name '*.png' 2>/dev/null | wc -l)"
+          echo "Paparazzi PNGs recorded: ${count}"
+          find app/src/test/snapshots -name '*.png' 2>/dev/null | sort
+          if [ "${count}" = "0" ]; then
+            echo "::warning::0 Paparazzi PNGs recorded — no screenshot evidence exists for this build (see PAPARAZZI_FIX_INVESTIGATION.md)."
+          fi
+
+      # TO ENABLE ONLY AFTER FINAL_TESTS.md §3 steps 1–4 are done
+      # (record task fixed, goldens recorded on CI, committed back
+      # byte-identical, Mahmoud visually approved the PNGs):
+      # uncomment the step below to make screenshot verification
+      # BLOCKING. Until then it stays commented out — enabling it
+      # with no goldens in the repo would fail every run on
+      # "golden missing", which proves nothing.
+      # - name: Verify Paparazzi screenshots (BLOCKING once enabled)
+      #   run: gradle verifyPaparazziDebug --stacktrace --no-daemon
 
       - name: Upload test results (for diagnosis)
         if: always()
@@ -428,6 +575,11 @@ jobs:
 
       - name: Zip Paparazzi snapshots
         run: |
+          png_count="$(find app/src/test/snapshots -name '*.png' 2>/dev/null | wc -l)"
+          echo "Paparazzi PNGs to zip: ${png_count}"
+          if [ "${png_count}" = "0" ]; then
+            echo "::warning::paparazzi-snapshots.zip will contain 0 PNGs — the artifact is not screenshot evidence (see PAPARAZZI_FIX_INVESTIGATION.md)."
+          fi
           if [ -d app/src/test/snapshots ]; then
             (cd app/src/test && zip -r ../../../paparazzi-snapshots.zip snapshots)
             ls -l paparazzi-snapshots.zip
