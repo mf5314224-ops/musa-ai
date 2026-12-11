@@ -19,7 +19,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,16 +32,14 @@ import com.musa.ai.voice.VoiceScreen
 
 // Linux wiring (final-wire stage): base is THIS file — the PiP
 // MainActivity already in final-wire/ (CI #213 lineage: PipStopReceiver,
-// showPlugins local state, PipLiveCard), which is NEWER than
+// showPlugins ViewModel flag, PipLiveCard), which is NEWER than
 // nav-batch2/MainActivity.kt (195 lines) and contains everything in it
 // plus PiP + plugins. Basing on nav-batch2 would have REGRESSED PiP.
 // This edit only adds the ui.showLinux -> LinuxScreen route, BackHandler
-// and swipe-back entries. The chat/drawer ENTRY (onOpenLinux) is NOT
-// passed here yet: no such callback exists in staged
-// nav-batch2/MusaChatScreen.kt or ChatDrawer.kt — the exact one-line
-// additions needed are listed in INTEGRATION_NOTES_LINUX.md §3. Until
-// they land, the screen has no drawer/pill entry. Requires
-// ChatViewModel.showLinux/toggleLinux (patch in the same notes).
+// and swipe-back entries. The chat/drawer ENTRY (onOpenLinux /
+// onOpenPlugins) IS now passed here (step 8, 2026-12-12): the callbacks
+// exist in MusaChatScreen.kt and ChatDrawer.kt, backed by
+// ChatViewModel.showLinux/toggleLinux and showPlugins/togglePlugins.
 
 val MusaBackground = Color(0xFFF4F6F9)
 val MusaCard = Color(0xFFFFFFFF)
@@ -120,18 +117,13 @@ fun MusaApp() {
     val activity = LocalContext.current as? MainActivity
     SideEffect { activity?.updateLiveWindowOpen(ui.showLiveWindow) }
     val inPip = activity?.inPip == true
-    // Plugin route — LOCAL state, not a ChatViewModel flag: no
-    // showPlugins/togglePlugins exists in ChatViewModel (checked
-    // council-batch + local copies, 2026-12-11). Do NOT invent a
-    // ViewModel field here; the exact 3-file wiring snippet (ViewModel
-    // flag + MusaChatScreen onOpenPlugins + drawer entry) is in
-    // INTEGRATION_NOTES_PIP.md §3. Until it lands, this route has no
-    // entry point — it compiles and is ready, but nothing opens it.
-    var showPlugins by rememberSaveable { mutableStateOf(false) }
+    // Plugin route — now a ChatViewModel flag (showPlugins /
+    // togglePlugins, step 4), opened from the drawer via
+    // MusaChatScreen onOpenPlugins.
     // Fix 5 — system Back from a sub-screen (Settings / Memory / Voice /
     // Dashboard) returns to chat instead of leaving the app. Back from
     // the chat itself keeps the default behavior (exits the app).
-    val showingSubScreen = ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard || ui.showAgents || ui.showDebate || ui.showLiveWindow || showPlugins || ui.showLinux
+    val showingSubScreen = ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard || ui.showAgents || ui.showDebate || ui.showLiveWindow || ui.showPlugins || ui.showLinux
     BackHandler(enabled = showingSubScreen) {
         vm.toggleSettings(false)
         vm.toggleMemory(false)
@@ -141,7 +133,7 @@ fun MusaApp() {
         vm.toggleDebate(false)
         vm.toggleLiveWindow(false)
         vm.toggleLinux(false)
-        showPlugins = false
+        vm.togglePlugins(false)
     }
     // Fix 4 — dark mode: SYSTEM follows the system, LIGHT / DARK force it.
     val darkTheme = when (ui.darkMode) {
@@ -174,7 +166,7 @@ fun MusaApp() {
                     vm.toggleSettings(false); vm.toggleMemory(false)
                     vm.toggleVoice(false); vm.toggleDashboard(false)
                     vm.toggleAgents(false); vm.toggleDebate(false)
-                    vm.toggleLiveWindow(false); vm.toggleLinux(false); showPlugins = false
+                    vm.toggleLiveWindow(false); vm.toggleLinux(false); vm.togglePlugins(false)
                 }
               ) {
                 when {
@@ -205,28 +197,14 @@ fun MusaApp() {
                         onBack = { vm.toggleDebate(false) }
                     )
                     ui.showLiveWindow -> LiveWindowScreen(
-                        onBack = { vm.toggleLiveWindow(false) }
-                        // "تصغير" (minimise to PiP) NOT wired here:
-                        // LiveWindowScreen's signature is
-                        //   fun LiveWindowScreen(onBack: () -> Unit)
-                        // in both council-batch (74 lines) and
-                        // live-window-phase2 (66 lines) — there is no
-                        // onMinimise parameter to pass. Home-button PiP
-                        // already works via onUserLeaveHint above. For an
-                        // explicit button, first change the signature to
-                        //   fun LiveWindowScreen(
-                        //       onBack: () -> Unit,
-                        //       onMinimise: () -> Unit = {},
-                        //   )
-                        // add a "تصغير" button calling onMinimise(), then
-                        // pass onMinimise = { enterLiveWindowPictureInPicture(this) }
-                        // here. See INTEGRATION_NOTES_PIP.md §4.
+                        onBack = { vm.toggleLiveWindow(false) },
+                        onMinimise = { activity?.let { enterLiveWindowPictureInPicture(it) } },
                     )
                     ui.showLinux -> LinuxScreen(
                         onBack = { vm.toggleLinux(false) }
                     )
-                    showPlugins -> PluginCardsScreen(
-                        onBack = { showPlugins = false }
+                    ui.showPlugins -> PluginCardsScreen(
+                        onBack = { vm.togglePlugins(false) }
                     )
                     ui.showMemory -> MemoryScreen(
                         state = ui,
@@ -293,6 +271,8 @@ fun MusaApp() {
                         onOpenAgents = { vm.toggleAgents(true) },
                         onOpenDebate = { vm.toggleDebate(true) },
                         onOpenLiveWindow = { vm.toggleLiveWindow(true) },
+                        onOpenLinux = { vm.toggleLinux(true) },
+                        onOpenPlugins = { vm.togglePlugins(true) },
                         onCorrect = { id, text -> vm.recordCorrection(id, text) },
                         onSelectModel = { vm.selectModel(it) },
                         onSelectCloudModel = { vm.selectCloudModel(it) },
