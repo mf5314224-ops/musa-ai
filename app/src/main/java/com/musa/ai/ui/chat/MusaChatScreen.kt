@@ -68,6 +68,8 @@ fun MusaChatScreen(
     onOpenAgents: () -> Unit = {},
     onOpenDebate: () -> Unit = {},
     onOpenLiveWindow: () -> Unit = {},
+    onOpenLinux: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
     onCorrect: (Long, String) -> Unit = { _, _ -> },
     onSelectModel: (ModelInfo) -> Unit = {},
     onThinkingChange: (Boolean) -> Unit = {},
@@ -113,6 +115,8 @@ fun MusaChatScreen(
                 onOpenAgents = onOpenAgents,
                 onOpenDebate = onOpenDebate,
                 onOpenLiveWindow = onOpenLiveWindow,
+                onOpenLinux = onOpenLinux,
+                onOpenPlugins = onOpenPlugins,
                 onPhoneControl = {
                     onSuggestion("ما المهام التي تستطيع تنفيذها على هاتفي؟")
                 },
@@ -132,6 +136,8 @@ fun MusaChatScreen(
                 onOpenAgents = onOpenAgents,
                 onOpenDebate = onOpenDebate,
                 onOpenLiveWindow = onOpenLiveWindow,
+                onOpenLinux = onOpenLinux,
+                onOpenPlugins = onOpenPlugins,
                 onPhoneControl = { onSuggestion("ما المهام التي تستطيع تنفيذها على هاتفي؟") },
                 onOpenSettings = onOpenSettings,
                 onClose = {}
