@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -36,7 +37,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.musa.ai.AgentOrderChannel
 import com.musa.ai.MusaAccent
 import com.musa.ai.MusaApplication
 import com.musa.ai.MusaOnDeviceGreen
@@ -81,6 +86,21 @@ fun VoiceScreen(
         VoiceSession(context.applicationContext, apiKey, metricsStore)
     }
     val voiceState by session.ui.collectAsState()
+    val scope = rememberCoroutineScope()
+    var pendingOrder by remember { mutableStateOf<VoiceOrderRouter.RoutedOrder?>(null) }
+    var routedLineCount by remember { mutableStateOf(0) }
+    var orderNotice by remember { mutableStateOf("") }
+    // Round 10: explicit routing phrases in the user's own speech become a
+    // pending agent order; nothing is sent until Mahmoud confirms on screen.
+    LaunchedEffect(voiceState.transcript.size) {
+        val last = voiceState.transcript.lastOrNull()
+        if (last != null && last.speaker == "أنت" &&
+            voiceState.transcript.size != routedLineCount
+        ) {
+            routedLineCount = voiceState.transcript.size
+            VoiceOrderRouter.route(last.text)?.let { pendingOrder = it }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -244,6 +264,41 @@ fun VoiceScreen(
                 color = Color(0xFFB91C1C),
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
+        }
+
+        pendingOrder?.let { order ->
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("أمر صوتي للوكلاء؟", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("إلى: " + order.target + if (order.council) " (مجلس)" else "",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(order.text, fontSize = 15.sp)
+                    if (order.sensitive) Text("أمر حساس — تأكد قبل الإرسال.",
+                        fontSize = 13.sp, color = Color(0xFFB91C1C))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val ok = AgentOrderChannel.writeOrder(
+                                    order.target, order.council, order.text, source = "voice")
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    orderNotice = if (ok) "تم إرسال الأمر الصوتي للوكلاء."
+                                        else "تعذر إرسال الأمر."
+                                    pendingOrder = null
+                                }
+                            }
+                        }) { Text("إرسال للوكلاء") }
+                        OutlinedButton(onClick = { pendingOrder = null }) { Text("إلغاء") }
+                    }
+                }
+            }
+        }
+        if (orderNotice.isNotBlank()) {
+            Text(orderNotice, fontSize = 14.sp,
+                modifier = Modifier.padding(horizontal = 16.dp))
         }
 
         // Transcript.
