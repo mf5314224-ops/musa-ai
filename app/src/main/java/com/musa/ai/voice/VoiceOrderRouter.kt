@@ -27,6 +27,7 @@ object VoiceOrderRouter {
         "المنسق" to "coordinator",
         "المنسّق" to "coordinator",
         "المجلس" to "auto",
+        "مجلس" to "auto",
         "الوكلاء" to "auto",
         "موسى" to "muse"
     )
