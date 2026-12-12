@@ -57,6 +57,8 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import com.musa.ai.control.ApprovalTierGate
+import com.musa.ai.control.ControlTiers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -99,7 +101,9 @@ private data class PendingApproval(
     val id: String,
     val agent: String,
     val command: String,
-    val reason: String
+    val reason: String,
+    val capability: String = "",
+    val tier: String = ""
 )
 
 private data class AgentTask(
@@ -204,7 +208,9 @@ private fun readSnapshot(): AgentsSnapshot {
                         id = id,
                         agent = o.optString("agent"),
                         command = o.optString("command"),
-                        reason = o.optString("reason")
+                        reason = o.optString("reason"),
+                        capability = o.optString("capability"),
+                        tier = o.optString("tier")
                     )
                 } catch (e: Exception) {
                     approvals += PendingApproval(id, "", f.readText().take(300), "")
@@ -260,29 +266,8 @@ private fun readSnapshot(): AgentsSnapshot {
     )
 }
 
-private fun writeOrder(target: String, council: Boolean, text: String): Boolean {
-    return try {
-        val ordersDir = File(AgentsDir, "orders").apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val id = "order-$stamp"
-        val json = JSONObject()
-            .put("id", id)
-            .put("target", target)
-            .put("mode", if (council) "council" else "direct")
-            .put("text", text)
-            .put(
-                "created",
-                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-            )
-        // Write-then-rename so the phone-side reader never sees a
-        // half-written order.
-        val tmp = File(ordersDir, "$id.json.tmp")
-        tmp.writeText(json.toString())
-        tmp.renameTo(File(ordersDir, "$id.json"))
-    } catch (e: Exception) {
-        false
-    }
-}
+private fun writeOrder(target: String, council: Boolean, text: String): Boolean =
+    AgentOrderChannel.writeOrder(target, council, text, source = "typed")
 
 private fun writeVerdict(id: String, approved: Boolean): Boolean {
     return try {
@@ -519,6 +504,17 @@ fun AgentsScreen(onBack: () -> Unit) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        val tierDecision = ApprovalTierGate.decide(
+                            currentTier = ControlTiers.currentTier(context),
+                            declaredCapability = approval.capability,
+                            declaredTier = approval.tier,
+                            command = approval.command
+                        )
+                        Text(
+                            tierDecision.reasonAr,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Spacer(Modifier.height(8.dp))
                         if (snapshot.stopActive) {
                             SaysWhyGray(
@@ -527,9 +523,16 @@ fun AgentsScreen(onBack: () -> Unit) {
                             )
                             Spacer(Modifier.height(8.dp))
                         }
-                        // Safety trio: approving a command needs a deliberate
-                        // slide; rejecting stays one tap (safe direction).
-                        SlideToConfirm(
+                        // Safety trio: approving needs a deliberate slide AND
+                        // a tier that allows the capability (round 10).
+                        // Rejecting stays one tap (safe direction).
+                        if (!tierDecision.allowed) {
+                            SaysWhyGray(
+                                title = "الموافقة مقفولة بالمستوى",
+                                reason = tierDecision.reasonAr
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        } else SlideToConfirm(
                             text = "اسحب للموافقة على التنفيذ",
                             onConfirmed = {
                                 scope.launch {
