@@ -232,19 +232,23 @@ def find_download_button(root):
     texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
     log(f"model screen texts: {texts[:30]}")
     if label is None:
-        label = find_node(root, "تحميل")
+        return None
     _, ly = node_center(label)
     best = None
     best_dy = None
     for node in root.iter("node"):
-        hay = (node.get("text") or "") + "\n" + (node.get("content-desc") or "")
-        if "تحميل" not in hay and "Download" not in hay:
+        # EXACT button label only. Substring matching also hits the
+        # intro/cloud-card/footer texts containing تحميل, and the
+        # DownloadScreen Column composes ALL cards, so the dump
+        # contains off-screen nodes whose tap coordinates fall
+        # outside the display and silently do nothing (root cause
+        # of the .part=0 honest FAIL). Require on-screen bounds.
+        if (node.get("text") or "").strip() not in ("تحميل", "Download"):
             continue
-        # clickable check relaxed: Compose buttons may report false
+        if not node_on_screen(node):
+            continue
         _, by = node_center(node)
-        dy = by - ly
-        if dy < 0:
-            continue
+        dy = abs(by - ly)
         if best_dy is None or dy < best_dy:
             best, best_dy = node, dy
     return best
@@ -608,31 +612,39 @@ def main():
         fail("model screen did not appear after onboarding tap-through")
     log("model screen visible")
 
-    dl = find_download_button(root)
-    if dl is None:
-        fail("Download button for the default model (Qwen3.5-4B) not found on the model screen")
-    for _try in range(4):
-        adb("shell", "input", "swipe", "540", "1800", "540", "900", "300", timeout=30)
-        time.sleep(2)
-        root = dump_ui()
-        dl2 = find_download_button(root)
-        if dl2 is not None:
-            dl = dl2
+    # Scroll until the default model's exact تحميل button is ON
+    # SCREEN (find_download_button now refuses off-screen nodes),
+    # then tap it and verify the downloading UI actually appears.
+    # No confirmation dialog exists in DownloadScreen/ChatViewModel
+    # and QWEN35_4B requiresToken=false, so a verified tap must
+    # show إيقاف مؤقت within seconds; if instead the button is
+    # still there, the tap missed — scroll/retry, never probe blind.
+    started_ui = False
+    for _try in range(8):
+        dl = find_download_button(root)
+        if dl is None:
+            scroll_down()
+            time.sleep(2)
+            root = dump_ui()
+            continue
         tap_node(dl)
         time.sleep(5)
         root = dump_ui()
-        if find_node(root, "إيقاف مؤقت", "جاري التحميل", "يتم التحميل", "%") is not None:
+        if find_node(root, "إيقاف مؤقت") is not None:
+            started_ui = True
             break
-        dl2 = find_download_button(root)
-        if dl2 is not None:
-            dl = dl2
+        texts = [n.get("text") for n in root.iter() if n.get("text")]
+        log(f"tap did not start download UI; texts: {texts[:40]}")
+        scroll_down()
+        time.sleep(2)
+        root = dump_ui()
+    if not started_ui:
+        screencap(args.out_dir, "02-download-tap-missed.png")
+        fail("default-model download button tap never produced the "
+             "downloading UI (إيقاف مؤقت); see 02-download-tap-missed.png")
     root = dump_ui()
     texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
-    log(f"after download tap texts: {texts[:20]}")
-    confirm = find_node(root, "تأكيد", "ابدأ التحميل", "تحميل الآن", "موافق", "Confirm")
-    if confirm is not None:
-        tap_node(confirm)
-        time.sleep(5)
+    log(f"after download tap texts: {texts[:40]}")
     log("download tapped; probing for .part growth "
         f"(full {MODEL_EXACT_BYTES}-byte download not run in emulator)...")
     deadline = time.time() + DOWNLOAD_PROBE_TIMEOUT_S
@@ -662,6 +674,18 @@ def main():
                     log("pause button not tappable; download start "
                         "still proven by .part size")
             break
+        if part == 0 and int(deadline - time.time()) % 30 < 5:
+            # Surface the app's own error state instead of probing
+            # blind for 240s: ModelManager only creates the .part
+            # after an HTTP 2xx, so a network/HTTP failure leaves
+            # .part=0 with DownloadState.Error text on screen.
+            root = dump_ui()
+            err = find_node(root, "تعذّر تحميل", "فشل التحميل", "لم يكتمل")
+            if err is not None:
+                fail(f"app reported download error: {err.get('text')}")
+            r = adb("shell", "run-as", PKG, "ls", "-l", "files/models",
+                    timeout=30)
+            log(f"models dir: {r.stdout.strip()[:300]}")
         time.sleep(5)
     if not download_started:
         screencap(args.out_dir, "02-download-not-started.png")
