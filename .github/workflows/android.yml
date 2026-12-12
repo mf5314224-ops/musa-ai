@@ -541,27 +541,23 @@ jobs:
       # Graphics. Non-blocking for the proof run only; success =
       # PNG count below >= 1. Paparazzi step stays until the proof
       # passes, then all 21 tests port and Paparazzi is removed.
-      - name: Record Roborazzi proof screenshot
+      - name: Record Roborazzi screenshots (21 tests)
         continue-on-error: true
         run: gradle recordRoborazziDebug --stacktrace --no-daemon
-
-      - name: Record Paparazzi screenshots
-        continue-on-error: true
-        run: gradle recordPaparazziDebug --stacktrace --no-daemon
 
       # FINAL GATE (2026-12-11) — Paparazzi status report (NOT a
       # gate). Counts the PNGs actually recorded: 0 PNGs + a green
       # job means "screenshots were attempted and produced nothing",
       # NOT "design verified". Runs `if: always()` so it reports
       # even when the record step failed.
-      - name: Report Paparazzi snapshot status
+      - name: Report Roborazzi snapshot status
         if: always()
         run: |
           count="$(find app/src/test/snapshots -name '*.png' 2>/dev/null | wc -l)"
-          echo "Paparazzi PNGs recorded: ${count}"
+          echo "Roborazzi PNGs recorded: ${count} (expect 21)"
           find app/src/test/snapshots -name '*.png' 2>/dev/null | sort
           if [ "${count}" = "0" ]; then
-            echo "::warning::0 Paparazzi PNGs recorded — no screenshot evidence exists for this build (see PAPARAZZI_FIX_INVESTIGATION.md)."
+            echo "::warning::0 Roborazzi PNGs recorded — no screenshot evidence exists for this build."
           fi
 
       # TO ENABLE ONLY AFTER FINAL_TESTS.md §3 steps 1–4 are done
@@ -571,8 +567,8 @@ jobs:
       # BLOCKING. Until then it stays commented out — enabling it
       # with no goldens in the repo would fail every run on
       # "golden missing", which proves nothing.
-      # - name: Verify Paparazzi screenshots (BLOCKING once enabled)
-      #   run: gradle verifyPaparazziDebug --stacktrace --no-daemon
+      # - name: Verify Roborazzi screenshots (BLOCKING once enabled)
+      #   run: gradle verifyRoborazziDebug --stacktrace --no-daemon
 
       - name: Upload test results (for diagnosis)
         if: always()
@@ -582,20 +578,20 @@ jobs:
           path: app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
 
-      - name: Zip Paparazzi snapshots
+      - name: Zip Roborazzi snapshots
         run: |
           png_count="$(find app/src/test/snapshots -name '*.png' 2>/dev/null | wc -l)"
-          echo "Paparazzi PNGs to zip: ${png_count}"
+          echo "Roborazzi PNGs to zip: ${png_count}"
           if [ "${png_count}" = "0" ]; then
-            echo "::warning::paparazzi-snapshots.zip will contain 0 PNGs — the artifact is not screenshot evidence (see PAPARAZZI_FIX_INVESTIGATION.md)."
+            echo "::warning::roborazzi-snapshots.zip will contain 0 PNGs — the artifact is not screenshot evidence (see PAPARAZZI_FIX_INVESTIGATION.md)."
           fi
           if [ -d app/src/test/snapshots ]; then
-            (cd app/src/test && zip -r ../../../paparazzi-snapshots.zip snapshots)
-            ls -l paparazzi-snapshots.zip
+            (cd app/src/test && zip -r ../../../roborazzi-snapshots.zip snapshots)
+            ls -l roborazzi-snapshots.zip
           else
             echo "no snapshots directory found - creating empty zip"
             mkdir -p app/src/test/snapshots
-            (cd app/src/test && zip -r ../../../paparazzi-snapshots.zip snapshots)
+            (cd app/src/test && zip -r ../../../roborazzi-snapshots.zip snapshots)
           fi
 
       - name: Upload APK artifact
@@ -605,11 +601,11 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Upload Paparazzi snapshots artifact
+      - name: Upload Roborazzi snapshots artifact
         uses: actions/upload-artifact@v4
         with:
-          name: paparazzi-snapshots
-          path: paparazzi-snapshots.zip
+          name: roborazzi-snapshots
+          path: roborazzi-snapshots.zip
           if-no-files-found: error
 
       # C-032 — the release is gated on everything above succeeding:
@@ -626,7 +622,7 @@ jobs:
           body: "Musa AI v1.0.0 debug APK built by GitHub Actions. On-device AI assistant (LiteRT-LM + Qwen3/Gemma)."
           files: |
             app/build/outputs/apk/debug/app-debug.apk
-            paparazzi-snapshots.zip
+            roborazzi-snapshots.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
