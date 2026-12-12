@@ -198,7 +198,7 @@ class LinuxRuntimeTest {
     fun safeLinkTargetStaysInsideRootfs() {
         assertTrue(SafeExtract.isSafeLinkTarget("usr/bin/sh", "dash"))
         assertTrue(SafeExtract.isSafeLinkTarget("usr/bin/sh", "../lib/dash"))
-        assertFalse(SafeExtract.isSafeLinkTarget("usr/bin/sh", "../../etc/passwd"))
+        assertFalse(SafeExtract.isSafeLinkTarget("usr/bin/sh", "../../../etc/passwd"))
         assertFalse(SafeExtract.isSafeLinkTarget("bin/sh", "/usr/bin/dash"))
         assertFalse(SafeExtract.isSafeLinkTarget("bin/sh", ""))
     }
