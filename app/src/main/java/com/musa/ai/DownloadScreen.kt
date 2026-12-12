@@ -23,6 +23,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -207,7 +209,7 @@ fun ModelCard(
                 if (isDownloading) {
                     CircularProgressIndicator()
                 } else if (!downloaded) {
-                    Button(onClick = onDownload) {
+                    Button(onClick = onDownload, modifier = Modifier.semantics { contentDescription = "download-" + model.id }) {
                         // Resume shows what it is: the kept part is not
                         // downloaded again, only the remainder.
                         Text(if (resumedBytes > 0) "استكمال التحميل" else "تحميل")
