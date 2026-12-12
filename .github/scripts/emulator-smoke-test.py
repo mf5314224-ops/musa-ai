@@ -218,6 +218,15 @@ def scroll_until_found(needles, max_swipes=6):
     return root, None
 
 
+NETWORK_ERROR_NEEDLES = ("Unable to resolve host", "تعذّر الاتصال",
+                         "لا يوجد اتصال", "فشل الاتصال")
+
+
+def find_network_error(root):
+    node = find_node(root, *NETWORK_ERROR_NEEDLES)
+    return (node.get("text") or node.get("content-desc")) if node is not None else None
+
+
 def find_download_button(root):
     """The Download button of the DEFAULT model (Qwen3.5-4B) only.
 
@@ -620,6 +629,7 @@ def main():
     # show إيقاف مؤقت within seconds; if instead the button is
     # still there, the tap missed — scroll/retry, never probe blind.
     started_ui = False
+    network_error = None
     for _try in range(8):
         dl = find_download_button(root)
         if dl is None:
@@ -633,11 +643,26 @@ def main():
         if find_node(root, "إيقاف مؤقت") is not None:
             started_ui = True
             break
+        network_error = find_network_error(root)
+        if network_error:
+            break
         texts = [n.get("text") for n in root.iter() if n.get("text")]
         log(f"tap did not start download UI; texts: {texts[:40]}")
         scroll_down()
         time.sleep(2)
         root = dump_ui()
+    if network_error and not started_ui:
+        screencap(args.out_dir, "02-download-network-blocked.png")
+        record_flow("0-model-download", "SKIPPED",
+                    f"network-blocked: tap proven, app showed connection "
+                    f"error {network_error!r}; download unproven")
+        print("[smoke] FLOW SUMMARY", flush=True)
+        for name, status, detail in FLOW_RESULTS:
+            print(f"[smoke]   {status:8s} {name}"
+                  + (f" — {detail}" if detail else ""), flush=True)
+        print("[smoke] PASS (model screen + tap; download SKIPPED "
+              "network-blocked)", flush=True)
+        return 0
     if not started_ui:
         screencap(args.out_dir, "02-download-tap-missed.png")
         fail("default-model download button tap never produced the "
@@ -680,6 +705,19 @@ def main():
             # after an HTTP 2xx, so a network/HTTP failure leaves
             # .part=0 with DownloadState.Error text on screen.
             root = dump_ui()
+            net_err = find_network_error(root)
+            if net_err:
+                screencap(args.out_dir, "02-download-network-blocked.png")
+                record_flow("0-model-download", "SKIPPED",
+                            f"network-blocked: app showed connection error "
+                            f"{net_err!r}; download unproven")
+                print("[smoke] FLOW SUMMARY", flush=True)
+                for name, status, detail in FLOW_RESULTS:
+                    print(f"[smoke]   {status:8s} {name}"
+                          + (f" — {detail}" if detail else ""), flush=True)
+                print("[smoke] PASS (model screen + tap; download SKIPPED "
+                      "network-blocked)", flush=True)
+                return 0
             err = find_node(root, "تعذّر تحميل", "فشل التحميل", "لم يكتمل")
             if err is not None:
                 fail(f"app reported download error: {err.get('text')}")
