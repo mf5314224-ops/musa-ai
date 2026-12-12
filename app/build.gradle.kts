@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
-    id("app.cash.paparazzi") version "1.3.5"
+    id("app.cash.paparazzi") version "2.0.0-alpha05.1"
 }
 
 android {
@@ -151,7 +151,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.11.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
-    testImplementation("app.cash.paparazzi:paparazzi:1.3.5")
+    testImplementation("app.cash.paparazzi:paparazzi:2.0.0-alpha05.1")
     // C-041 — instrumented-test deps for SecondVirtualDisplayExperimentTest
     // (the second-createVirtualDisplay dispute settler). Added as
     // declarations only: no local build was run in this round, so
