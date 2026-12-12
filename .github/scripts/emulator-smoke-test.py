@@ -169,6 +169,16 @@ def node_on_screen(node):
     return 0 <= x < SCREEN_W and 0 <= y < SCREEN_H
 
 
+def node_fully_on_screen(node, margin=8):
+    b = node.get("bounds") or ""
+    try:
+        (x1, y1), (x2, y2) = [tuple(map(int, q.strip("[]").split(","))) for q in b.replace("][", "];[").split(";")]
+    except Exception:
+        return False
+    return (margin <= x1 and x2 <= SCREEN_W - margin and margin <= y1
+            and y2 <= SCREEN_H - margin and x2 > x1 and y2 > y1)
+
+
 def tap_node(node):
     if node is None:
         return
@@ -219,7 +229,9 @@ def scroll_until_found(needles, max_swipes=6):
 
 
 NETWORK_ERROR_NEEDLES = ("Unable to resolve host", "تعذّر الاتصال",
-                         "لا يوجد اتصال", "فشل الاتصال")
+                         "لا يوجد اتصال", "فشل الاتصال",
+                         "التحميل لم يكتمل", "مشكلة في الاتصال",
+                         "تعذّر تحميل النموذج")
 
 
 def find_network_error(root):
@@ -237,31 +249,32 @@ def find_download_button(root):
     on the default model's exact display name "Qwen3.5 4B" and
     choose the clickable 'تحميل' button nearest below it.
     """
+    for node in root.iter("node"):
+        if (node.get("content-desc") or "") == "download-qwen3.5-4b" and node_fully_on_screen(node):
+            log(f"download button by content-desc bounds={node.get('bounds')}")
+            return node
     label = find_node(root, "Qwen3.5 4B")
     texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
     log(f"model screen texts: {texts[:30]}")
-    if label is None:
+    if label is None or not node_on_screen(label):
         return None
     _, ly = node_center(label)
     best = None
     best_dy = None
     for node in root.iter("node"):
-        # EXACT button label only. Substring matching also hits the
-        # intro/cloud-card/footer texts containing تحميل, and the
-        # DownloadScreen Column composes ALL cards, so the dump
-        # contains off-screen nodes whose tap coordinates fall
-        # outside the display and silently do nothing (root cause
-        # of the .part=0 honest FAIL). Require on-screen bounds.
         if (node.get("text") or "").strip() not in ("تحميل", "Download"):
             continue
-        if not node_on_screen(node):
+        if not node_fully_on_screen(node):
             continue
         _, by = node_center(node)
         dy = abs(by - ly)
+        if dy > 220:
+            continue
         if best_dy is None or dy < best_dy:
             best, best_dy = node, dy
+    if best is not None:
+        log(f"download button fallback bounds={best.get('bounds')} dy={best_dy}")
     return best
-
 
 def remote_file_size(name):
     r = adb("shell", "run-as", PKG, "ls", "-l", f"files/models/{name}", timeout=30)
@@ -638,16 +651,21 @@ def main():
             root = dump_ui()
             continue
         tap_node(dl)
-        time.sleep(5)
-        root = dump_ui()
-        if find_node(root, "إيقاف مؤقت") is not None:
-            started_ui = True
-            break
-        network_error = find_network_error(root)
-        if network_error:
+        for _poll in range(15):
+            time.sleep(1)
+            root = dump_ui()
+            if find_node(root, "إيقاف مؤقت") is not None:
+                started_ui = True
+                break
+            network_error = find_network_error(root)
+            if network_error:
+                break
+        if started_ui or network_error:
             break
         texts = [n.get("text") for n in root.iter() if n.get("text")]
         log(f"tap did not start download UI; texts: {texts[:40]}")
+        if find_download_button(root) is not None:
+            continue
         scroll_down()
         time.sleep(2)
         root = dump_ui()
