@@ -536,6 +536,15 @@ jobs:
       # + committed back, and Mahmoud approves the PNGs. Do NOT
       # remove continue-on-error before then. The status step below
       # makes the (non-)result visible instead of silent.
+      # Roborazzi 1-test proof (2026-12-12): records ONE screenshot
+      # (RoborazziProofTest, chat light) via Robolectric Native
+      # Graphics. Non-blocking for the proof run only; success =
+      # PNG count below >= 1. Paparazzi step stays until the proof
+      # passes, then all 21 tests port and Paparazzi is removed.
+      - name: Record Roborazzi proof screenshot
+        continue-on-error: true
+        run: gradle recordRoborazziDebug --stacktrace --no-daemon
+
       - name: Record Paparazzi screenshots
         continue-on-error: true
         run: gradle recordPaparazziDebug --stacktrace --no-daemon
