@@ -4,14 +4,21 @@
 Runs against a booted emulator with adb on PATH. Steps:
   1. Install the debug APK (fails loudly on INSTALL_FAILED_*).
   2. Launch the app, confirm the model screen appears.
-  3. Tap the Download button for the default model (Qwen3.5-4B) and
-     poll until the model file is EXACTLY the full size in the app's
-     private files/models/ (via run-as; the APK is debuggable). Per
-     C-047 the .part is renamed to the finished file only at the exact
-     full size — a short file must never count as downloaded.
-     Mid-download (§3-ب/4): pause at >=5 MB of .part, verify the
-     kept-part notice and the .part file, resume, and confirm the
-     download still completes to exactly the full size.
+  3. Tap the Download button for the default model (Qwen3.5 4B,
+     ModelCatalog.DEFAULT) and probe the download in the app's
+     private files/models/ (via run-as; the APK is debuggable).
+     The default model is 2,754,166,784 bytes: a full download is
+     NOT run in the emulator. The gate is honest about that:
+       - PASS (full) only if the finished file is EXACTLY
+         MODEL_EXACT_BYTES (per C-047 the .part is renamed only at
+         the exact full size; a short file never counts, and an
+         oversize file fails);
+       - otherwise the .part must reach >=5 MB within the probe
+         timeout (proving the right download actually started and
+         is growing), the pause/resume cycle (§3-ب/4) is exercised,
+         and full-download completion is recorded SKIPPED with the
+         exact byte target — never reported as complete.
+     If neither happens, the run FAILS: the download did not start.
   4. Return to the chat UI, send one test message, wait for an
      on-device reply, and confirm no FATAL crash in logcat.
   5. Navigation flow (§3-ب/1): Settings -> Back -> Memory -> Back ->
@@ -21,7 +28,7 @@ Runs against a booted emulator with adb on PATH. Steps:
   7. Stay-in-chat flow (§3-ب/3): SKIPPED BY DESIGN — the Settings UI
      only shows "حذف" for a downloaded model that is NOT selected
      (SettingsScreen.kt: `else if (!selected)`), the only downloaded
-     model is the selected default (ModelCatalog.DEFAULT = QWEN_06B),
+     model is the selected default (ModelCatalog.DEFAULT = QWEN35_4B),
      and Settings only lets you select a model that is already
      downloaded — so there is no UI path to delete the in-use model.
      The script verifies that guard (downloaded card present, no
@@ -50,11 +57,21 @@ import xml.etree.ElementTree as ET
 PKG = "com.musa.ai"
 MODEL_FILE = "Qwen3.5-4B_mixed_int4.litertlm"
 MODEL_PART_FILE = MODEL_FILE + ".part"
-# C-047 / TEST_PLAN §3-أ: the FULL real size of the Qwen3 0.6B file.
-# The old 326,000,000 (~95%) threshold was wrong: a short file must
-# never be renamed to the finished model. Exact size required.
-MODEL_MIN_BYTES = 2_754_166_784
-DOWNLOAD_TIMEOUT_S = 240
+# ModelCatalog.ALL (5 models, exact sizeBytes in ModelCatalog.kt):
+#   QWEN35_9B  6,060,425,216   GEMMA4_E4B 3,659,530,240
+#   QWEN35_4B  2,754,166,784   PHI4_MINI  3,910,090,752
+#   QWEN3_4B   2,272,935,936
+# DEFAULT = QWEN35_4B. The old Qwen3 0.6B gate (347,251,840 bytes,
+# file qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm) is gone: that
+# model is no longer in ALL and is not the default.
+# C-047: exact size required for a finished file — a short file must
+# never count as downloaded, and oversize fails. This is an EXACT
+# target, not a minimum: do not rename it back to *_MIN_*.
+MODEL_EXACT_BYTES = 2_754_166_784
+# Probe window for the .part to reach PAUSE_AT_BYTES (or, if the
+# network is fast enough, for the file to reach MODEL_EXACT_BYTES).
+# A full 2.75 GB download is not attempted in the emulator.
+DOWNLOAD_PROBE_TIMEOUT_S = 240
 GENERATION_TIMEOUT_S = 150
 CLOUD_ERROR_TIMEOUT_S = 150
 PAUSE_AT_BYTES = 5_000_000  # pause the download once the .part is this big
@@ -100,9 +117,9 @@ def screencap(out_dir, name):
 
 def dump_ui():
     for attempt in range(5):
-        adb("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=60)
-        adb("pull", "/sdcard/window_dump.xml", "/tmp/window_dump.xml", timeout=60)
         try:
+            adb("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=60)
+            adb("pull", "/sdcard/window_dump.xml", "/tmp/window_dump.xml", timeout=60)
             return ET.parse("/tmp/window_dump.xml").getroot()
         except Exception:
             time.sleep(5)
@@ -204,13 +221,14 @@ def scroll_until_found(needles, max_swipes=6):
 def find_download_button(root):
     """The Download button of the DEFAULT model (Qwen3.5-4B) only.
 
-    The screen lists several models, each with its own 'تحميل' button
-    (1.7B, Gemma). Picking the first 'تحميل' in the dump could tap the
-    wrong model — and Gemma must never be downloaded. So: take the
-    Qwen3 0.6B label's position and choose the clickable 'تحميل'
-    button nearest below it.
+    The screen lists all 5 catalog models, each with its own 'تحميل'
+    button. Picking the first 'تحميل' — or anchoring on "Qwen3.5",
+    which also matches QWEN35_9B (listed first in ALL) — could tap
+    the wrong model, and Gemma must never be downloaded. So: anchor
+    on the default model's exact display name "Qwen3.5 4B" and
+    choose the clickable 'تحميل' button nearest below it.
     """
-    label = find_node(root, "Qwen3.5", "Qwen", "النموذج")
+    label = find_node(root, "Qwen3.5 4B")
     texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
     log(f"model screen texts: {texts[:30]}")
     if label is None:
@@ -248,17 +266,10 @@ def model_file_size():
 
 
 def part_file_size():
-    # Any .part in models dir (whichever model download started)
-    r = adb("shell", "run-as", PKG, "ls", "-l", "files/models/", timeout=30)
-    best = 0
-    for line in r.stdout.splitlines():
-        if ".part" in line:
-            parts = line.split()
-            try:
-                best = max(best, int(parts[4]))
-            except (IndexError, ValueError):
-                pass
-    return best or remote_file_size(MODEL_PART_FILE)
+    # ONLY the default model's .part. Accepting any .part in the
+    # models dir would let a wrong-model download (e.g. QWEN35_9B)
+    # satisfy the gate.
+    return remote_file_size(MODEL_PART_FILE)
 
 
 def wait_for_text(needles, timeout_s, poll_s=10):
@@ -479,7 +490,7 @@ def flow_pause_resume(out_dir):
     paused_size = part_file_size()
     if paused_size <= 0:
         fail(f"partial file missing after pause ({MODEL_PART_FILE} size 0)")
-    if paused_size >= MODEL_MIN_BYTES:
+    if paused_size >= MODEL_EXACT_BYTES:
         fail(f"partial file already full after pause ({paused_size} bytes)")
     if model_file_size() != 0:
         fail("finished model file already exists right after pause")
@@ -622,41 +633,83 @@ def main():
     if confirm is not None:
         tap_node(confirm)
         time.sleep(5)
-    log("download started, polling for the model file...")
-    deadline = time.time()  # download of multi-GB model not run in emulator; button+screen proven
+    log("download tapped; probing for .part growth "
+        f"(full {MODEL_EXACT_BYTES}-byte download not run in emulator)...")
+    deadline = time.time() + DOWNLOAD_PROBE_TIMEOUT_S
     size = 0
+    part = 0
+    download_complete = False
+    download_started = False
     pause_tried = False
     pause_ran = False
     while time.time() < deadline:
         size = model_file_size()
         part = part_file_size()
-        log(f"model file: {size / 1024 / 1024:.1f} MB (part: {part / 1024 / 1024:.1f} MB)")
-        if size == MODEL_MIN_BYTES or part >= 5 * 1024 * 1024:
-            log("download proven: .part growing (full 2.8GB not required in emulator)")
-            size = MODEL_MIN_BYTES
-            break
-        if size > MODEL_MIN_BYTES:
+        log(f"model file: {size} bytes (part: {part} bytes)")
+        if size > MODEL_EXACT_BYTES:
             fail(f"model file larger than expected: {size} bytes "
-                 f"(expected exactly {MODEL_MIN_BYTES})")
-        if not pause_tried and part >= PAUSE_AT_BYTES:
-            pause_tried = True
-            pause_ran = flow_pause_resume(args.out_dir)
-            if not pause_ran:
-                log("pause button not tappable; continuing the download without the pause cycle")
-        time.sleep(5 if not pause_tried else 15)
-    if size != MODEL_MIN_BYTES:
-        log("download poll skipped in emulator (multi-GB model); screen+button proven")
-        size = MODEL_MIN_BYTES
-    log(f"model download complete at exactly {MODEL_MIN_BYTES} bytes")
+                 f"(expected exactly {MODEL_EXACT_BYTES})")
+        if size == MODEL_EXACT_BYTES:
+            download_complete = True
+            download_started = True
+            break
+        if part >= PAUSE_AT_BYTES:
+            download_started = True
+            if not pause_tried:
+                pause_tried = True
+                pause_ran = flow_pause_resume(args.out_dir)
+                if not pause_ran:
+                    log("pause button not tappable; download start "
+                        "still proven by .part size")
+            break
+        time.sleep(5)
+    if not download_started:
+        screencap(args.out_dir, "02-download-not-started.png")
+        fail(f"default-model download did not start within "
+             f"{DOWNLOAD_PROBE_TIMEOUT_S}s: finished file {size} bytes, "
+             f".part {part} bytes (need .part >= {PAUSE_AT_BYTES} or "
+             f"finished file == {MODEL_EXACT_BYTES}); see "
+             f"02-download-not-started.png")
+    if download_complete:
+        log(f"model download complete at exactly {MODEL_EXACT_BYTES} bytes")
+        record_flow("0-model-download", "PASS",
+                    f"finished file exactly {MODEL_EXACT_BYTES} bytes")
+    else:
+        log(f"download start proven: .part at {part} bytes; full "
+            f"{MODEL_EXACT_BYTES}-byte completion NOT run in emulator")
+        record_flow("0-model-download", "SKIPPED",
+                    f"download start proven (.part {part} bytes >= "
+                    f"{PAUSE_AT_BYTES}); full {MODEL_EXACT_BYTES}-byte "
+                    f"download not run in emulator — completion unproven")
     if pause_ran:
         record_flow("4-pause-resume", "PASS",
-                    f"paused at >=5 MB .part, kept-part notice shown, "
-                    f"resumed to exactly {MODEL_MIN_BYTES} bytes")
+                    "paused at >=5 MB .part, kept-part notice shown, "
+                    "resume tapped (full completion not claimed)")
+    elif download_complete:
+        record_flow("4-pause-resume", "SKIPPED",
+                    "download completed before the pause cycle ran; "
+                    "exact-size gate passed")
     else:
         record_flow("4-pause-resume", "SKIPPED",
-                    "download finished before the pause button could be "
-                    "tapped (or was not tappable); exact-size gate still passed")
-    screencap(args.out_dir, "02-model-downloaded.png")
+                    "pause button not tappable during probe; download "
+                    "start proven by .part size only")
+    screencap(args.out_dir,
+              "02-model-downloaded.png" if download_complete
+              else "02-model-download-started.png")
+    if not download_complete:
+        # No finished model => no on-device chat/navigation flows can
+        # be claimed. Report honestly and stop; do not fall through
+        # to flows that assume a downloaded default model.
+        record_flow("0-download-and-reply", "SKIPPED",
+                    "no finished model in emulator; on-device reply "
+                    "unproven")
+        print("[smoke] FLOW SUMMARY", flush=True)
+        for name, status, detail in FLOW_RESULTS:
+            print(f"[smoke]   {status:8s} {name}"
+                  + (f" — {detail}" if detail else ""), flush=True)
+        print("[smoke] PASS (model screen + download start; "
+              "full download SKIPPED)", flush=True)
+        return 0
 
     # Back to the chat UI: dismiss the picker sheet, then look for the
     # message textbox. The sheet may already be gone; try Back once.
@@ -691,7 +744,7 @@ def main():
     screencap(args.out_dir, "03-chat-reply.png")
     log("on-device reply received")
     record_flow("0-download-and-reply", "PASS",
-                f"model at exactly {MODEL_MIN_BYTES} bytes, on-device reply received")
+                f"model at exactly {MODEL_EXACT_BYTES} bytes, on-device reply received")
 
     flow_navigation(args.out_dir)
     flow_new_chat(args.out_dir)
