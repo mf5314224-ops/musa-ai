@@ -177,7 +177,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** One recognised line of text, with its box in bitmap pixels. */
-data class OcrLine(val text: String, val boundingBox: Rect?)
+data class OcrLine(val text: String, val boundingBox: Rect?, val confidence: Float? = null)
 
 /** Result of one OCR pass. `available=false` means "no engine could run". */
 data class OcrResult(
@@ -317,7 +317,9 @@ class TesseractOcrEngine(
                             if (w.isNotEmpty() && box != null) {
                                 words += OcrLine(w, Rect(
                                     (box[0] * sx).toInt(), (box[1] * sy).toInt(),
-                                    (box[2] * sx).toInt(), (box[3] * sy).toInt()))
+                                    (box[2] * sx).toInt(), (box[3] * sy).toInt()),
+                                    confidence = it.confidence(
+                                        com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_WORD))
                             }
                         } while (it.next(
                             com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_WORD))

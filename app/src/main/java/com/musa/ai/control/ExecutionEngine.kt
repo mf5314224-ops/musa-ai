@@ -849,8 +849,10 @@ class ExecutionEngine(
                     service.audit("engine", "capture OCR tap '$target' at ${centre.first},${centre.second}", if (tapped) "ok" else "failed")
                     tapped
                 } else {
-                    service.audit("engine", "capture located '$target' via OCR, no box to tap", "ok")
-                    true
+                    // No confident box (missing box or OCR confidence
+                    // <70%): fail closed, never claim located/tap blind.
+                    service.audit("engine", "capture OCR '$target' below 70% confidence or no box; no tap", "failed")
+                    false
                 }
             } else {
                 val visionText = visionAnalyser?.let { analyser ->
