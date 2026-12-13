@@ -63,7 +63,7 @@ fun LiveWindowScreen(
             Column(Modifier.padding(12.dp)) {
                 Text("الاستلام اليدوي", style = MaterialTheme.typography.titleMedium)
                 Text("تسجيل الدخول والتحقق والدفع دايماً بإيدك أنت — الوكيل بيقف ويستناك. دوس إيقاف طارئ في أي لحظة.")
-                Text("صورة داخل صورة (PiP) والبث الفيديو الكامل: المرحلة الجاية بعد ربط Shizuku.", style = MaterialTheme.typography.bodySmall)
+                Text(PipStreamState.label(shizukuReady = false, virtualDisplay = false), style = MaterialTheme.typography.bodySmall)
             }
         }
         Spacer(Modifier.height(16.dp))

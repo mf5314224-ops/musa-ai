@@ -54,6 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import com.musa.ai.ui.components.MusaTestTags
 
@@ -70,6 +72,7 @@ fun ChatScreen(
     onCorrect: (Long, String) -> Unit = { _, _ -> }
 ) {
     val listState = rememberLazyListState()
+    val exportContext = LocalContext.current
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
             listState.animateScrollToItem(state.messages.size - 1)
@@ -116,6 +119,19 @@ fun ChatScreen(
                     )
             )
             Spacer(modifier = Modifier.width(12.dp))
+            if (state.messages.isNotEmpty()) {
+                TextButton(onClick = {
+                    val md = ExportShare.markdown(state.messages.map {
+                        (if (it.role == Role.USER) "أنت" else "موسى") to it.text
+                    })
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "محادثة موسى AI")
+                        putExtra(Intent.EXTRA_TEXT, md)
+                    }
+                    exportContext.startActivity(Intent.createChooser(send, "تصدير المحادثة"))
+                }) { Text(text = "تصدير", fontSize = 12.sp, color = MusaAccent, maxLines = 1) }
+            }
             TextButton(onClick = onOpenMemory, modifier = Modifier.testTag(MusaTestTags.CHAT_MEMORY)) {
                 Text(text = "الذاكرة", fontSize = 12.sp, color = MusaAccent, maxLines = 1)
             }

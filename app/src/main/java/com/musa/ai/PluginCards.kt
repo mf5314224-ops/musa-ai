@@ -377,6 +377,9 @@ fun PluginCardsScreen(onBack: () -> Unit) {
 
         Spacer(Modifier.height(12.dp))
         // Bottom search field, always reachable above the keyboard.
+        Text(McpGate.policyAr(), style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(8.dp))
+
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },

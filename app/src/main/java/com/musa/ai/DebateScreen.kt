@@ -164,8 +164,7 @@ fun DebateScreen(onBack: () -> Unit) {
                 )
                 (installation.criticClient as? InAppCriticClient)?.let { inApp ->
                     Text(
-                        text = "طلبات Gemini السحابية في هذا التشغيل: " +
-                            "${inApp.cloudCallsUsed()} / ${inApp.maxCloudRequestsPerRun}",
+                        text = DebateBudgetLabel.label(inApp.cloudCallsUsed(), inApp.maxCloudRequestsPerRun),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
