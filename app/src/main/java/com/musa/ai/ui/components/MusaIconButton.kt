@@ -9,6 +9,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,8 +37,9 @@ fun MusaIconButton(
     testTag: String? = null,
     tint: Color = LocalContentColor.current
 ) {
+    var lastClickMs by remember { mutableLongStateOf(0L) }
     IconButton(
-        onClick = onClick,
+        onClick = { val now = System.currentTimeMillis(); if (now - lastClickMs >= 350L) { lastClickMs = now; onClick() } },
         modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         enabled = enabled
@@ -56,8 +61,9 @@ fun MusaFilledIconButton(
     containerColor: Color = MusaColors.MusaBlue,
     contentColor: Color = Color.White
 ) {
+    var lastClickMs by remember { mutableLongStateOf(0L) }
     FilledIconButton(
-        onClick = onClick,
+        onClick = { val now = System.currentTimeMillis(); if (now - lastClickMs >= 350L) { lastClickMs = now; onClick() } },
         modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         enabled = enabled,
