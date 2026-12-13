@@ -155,6 +155,12 @@ dependencies {
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Plain-JVM unit tests use org.json (approval/order JSON). The
+    // android.jar stub throws RuntimeException("Stub!"); Paparazzi's
+    // transitive deps used to mask this, so after its removal the
+    // real org.json must be on the unit-test classpath explicitly.
+    // Test-only: the APK keeps using Android's built-in org.json.
+    testImplementation("org.json:json:20250517")
     testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     // Roborazzi (2026-12-13): Paparazzi removed after 21 PNGs recorded
