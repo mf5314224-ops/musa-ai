@@ -27,6 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -378,6 +381,7 @@ fun PluginCardsScreen(onBack: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         // Bottom search field, always reachable above the keyboard.
         Text(McpGate.policyAr(), style = MaterialTheme.typography.bodySmall)
+        McpLiveCall()
         Spacer(Modifier.height(8.dp))
 
         OutlinedTextField(
@@ -483,5 +487,25 @@ private fun PluginTagChip(label: String) {
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
+    }
+}
+
+@Composable
+private fun McpLiveCall() {
+    var endpoint by remember { mutableStateOf("") }
+    var tool by remember { mutableStateOf("list_directory") }
+    var result by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Column {
+        OutlinedTextField(endpoint, { endpoint = it }, label = { Text("رابط MCP (HTTPS)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(tool, { tool = it }, label = { Text("أداة MCP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        TextButton(onClick = {
+            scope.launch {
+                result = "جارٍ الاتصال…"
+                result = McpHttpClient(endpoint.trim()).call(tool.trim(), JSONObject(), approved = false)
+                    .fold({ it.take(500) }, { "فشل MCP: " + (it.message ?: "غير معروف") })
+            }
+        }) { Text("اتصال MCP حي") }
+        if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
     }
 }

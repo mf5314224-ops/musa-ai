@@ -279,14 +279,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ),
             thinkingEnabled = prefs.getBoolean("thinking", false),
             cloudEnabled = prefs.getBoolean("cloud_enabled", false),
-            geminiKey = prefs.getString("gemini_key", "") ?: "",
+            geminiKey = SecureKeyStore.read(application, "gemini_key"),
             openRouterKey = prefs.getString("openrouter_key", "") ?: "",
             groqKey = prefs.getString("groq_key", "") ?: "",
             // C-033 — a stored id outside the registry (e.g. the
             // voice-only Live model, or a typo) falls back to the default.
             selectedCloudModelId = prefs.getString("selected_cloud_model", CloudModels.DEFAULT_ID)
                 ?.takeIf { CloudModels.isTextChatModel(it) } ?: CloudModels.DEFAULT_ID,
-            hfToken = prefs.getString("hf_token", "") ?: "",
+            hfToken = SecureKeyStore.read(application, "hf_token"),
             hasEnteredChat = prefs.getBoolean("has_entered_chat", false),
             darkMode = runCatching {
                 DarkModePreference.valueOf(
@@ -301,6 +301,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val ui: StateFlow<ChatUiState> = _ui.asStateFlow()
 
     init {
+        runCatching { SecureKeyStore.migrate(application) }
         viewModelScope.launch { _ui.collect { if (!it.isGenerating) drainQueueIfIdle() } }
         refreshDownloaded()
         // Speed: preload the selected downloaded model in the
@@ -647,7 +648,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCloud(enabled: Boolean, key: String) {
-        prefs.edit().putBoolean("cloud_enabled", enabled).putString("gemini_key", key).apply()
+        prefs.edit().putBoolean("cloud_enabled", enabled).apply(); SecureKeyStore.write(getApplication<Application>(), "gemini_key", key)
         _ui.update { it.copy(cloudEnabled = enabled, geminiKey = key) }
         // C-047 — enabling cloud IS entering the chat: the user must
         // never be re-gated to the Download screen afterwards.
@@ -713,7 +714,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHfToken(token: String) {
-        prefs.edit().putString("hf_token", token).apply()
+        SecureKeyStore.write(getApplication<Application>(), "hf_token", token)
         _ui.update { it.copy(hfToken = token) }
     }
 

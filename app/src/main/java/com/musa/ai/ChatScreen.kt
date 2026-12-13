@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.unit.sp
 import com.musa.ai.ui.components.MusaTestTags
 
@@ -73,6 +75,10 @@ fun ChatScreen(
 ) {
     val listState = rememberLazyListState()
     val exportContext = LocalContext.current
+    var pendingExport by remember { mutableStateOf("") }
+    val exportSaveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        if (uri != null && pendingExport.isNotEmpty()) ExportSave.write(exportContext.contentResolver, uri, pendingExport)
+    }
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
             listState.animateScrollToItem(state.messages.size - 1)
@@ -129,7 +135,7 @@ fun ChatScreen(
                         putExtra(Intent.EXTRA_SUBJECT, "محادثة موسى AI")
                         putExtra(Intent.EXTRA_TEXT, md)
                     }
-                    exportContext.startActivity(Intent.createChooser(send, "تصدير المحادثة"))
+                    pendingExport = md; exportSaveLauncher.launch(ExportSave.fileName("md", System.currentTimeMillis()))
                 }) { Text(text = "تصدير", fontSize = 12.sp, color = MusaAccent, maxLines = 1) }
             }
             TextButton(onClick = onOpenMemory, modifier = Modifier.testTag(MusaTestTags.CHAT_MEMORY)) {
