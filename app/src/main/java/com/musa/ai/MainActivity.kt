@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -155,8 +156,9 @@ fun MusaApp() {
               } else {
               // Nav batch2 #181-#200: swipe back from anywhere on a
               // sub-screen returns to chat (same as system Back above).
+              Column(Modifier.fillMaxSize()) {
               Box(
-                modifier = Modifier.fillMaxSize().swipeBackAnywhere(
+                modifier = Modifier.weight(1f).swipeBackAnywhere(
                     enabled = showingSubScreen
                 ) {
                     vm.toggleSettings(false); vm.toggleMemory(false)
@@ -279,6 +281,22 @@ fun MusaApp() {
                         onInterrupt = { vm.interruptGeneration() }
                     )
                 }
+              }
+              DestinationBar(
+                current = when {
+                    ui.showMemory -> Destination.HISTORY
+                    ui.showAgents || ui.showDashboard || ui.showDebate || ui.showLiveWindow || ui.showLinux || ui.showPlugins -> Destination.TASKS
+                    ui.showSettings -> Destination.SETTINGS
+                    else -> Destination.CHAT
+                },
+                onSelect = { d ->
+                    vm.toggleSettings(d == Destination.SETTINGS)
+                    vm.toggleMemory(d == Destination.HISTORY)
+                    vm.toggleAgents(d == Destination.TASKS)
+                    if (d != Destination.TASKS) { vm.toggleDashboard(false); vm.toggleDebate(false); vm.toggleLiveWindow(false); vm.toggleLinux(false); vm.togglePlugins(false) }
+                    vm.toggleVoice(false)
+                }
+              )
               }
               }
             }
