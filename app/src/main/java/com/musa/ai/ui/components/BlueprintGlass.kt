@@ -43,7 +43,7 @@ fun Modifier.blueprintGrid(): Modifier = this
     }
 
 @Composable
-fun BlueprintGlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun BlueprintGlassCard(modifier: Modifier = Modifier, testTag: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     CompositionLocalProvider(LocalContentColor provides MusaColors.TextPrimaryDark) {
         Column(
@@ -69,7 +69,9 @@ fun BlueprintGradientButton(
     val shape = RoundedCornerShape(10.dp)
     CompositionLocalProvider(LocalContentColor provides Color(0xFF04222B)) {
         Row(
-            modifier.clip(shape)
+            modifier.heightIn(min = 48.dp)
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+                .clip(shape)
                 .background(
                     if (enabled) Brush.horizontalGradient(listOf(MusaColors.AccentIndigo, MusaColors.AccentSky))
                     else Brush.horizontalGradient(listOf(Color(0xFF1E293B), Color(0xFF1E293B)))
