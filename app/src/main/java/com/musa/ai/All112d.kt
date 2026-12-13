@@ -6,7 +6,7 @@ object ArabicNormalize {
         .replace('أ','ا').replace('إ','ا').replace('آ','ا')
         .replace('ة','ه').replace('ى','ي').replace('ؤ','و').replace('ئ','ي')
     fun matches(query:String,text:String):Boolean =
-        query.isBlank() || norm(text).contains(norm(query))
+        query.isBlank() || norm(text).contains(norm(query).removePrefix("ال"))
 }
 object AgentTools5 {
     val tools = listOf("read_screen","open_app","tap_element","input_text","navigate_system")
