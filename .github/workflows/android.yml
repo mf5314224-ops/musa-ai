@@ -329,8 +329,28 @@ jobs:
       # otherwise leave the KSP task UP-TO-DATE and the placeholder
       # schemas untouched, so clean forces KSP to execute and rewrite
       # the schemas on every run.
+      # PRoot (GPL-2.0-or-later, pinned Termux build + SHA-256 in
+      # scripts/fetch-proot.sh) into jniLibs/arm64-v8a as libproot.so
+      # so LinuxRuntime finds it in nativeLibraryDir. Binaries are
+      # fetched+verified here, never committed blind. Fails the build
+      # if the pinned .deb hashes do not match.
+      - name: Fetch pinned PRoot for in-app Linux
+        run: |
+          bash scripts/fetch-proot.sh
+          test -f app/src/main/jniLibs/arm64-v8a/libproot.so
+          test -f app/src/main/jniLibs/arm64-v8a/libproot-loader.so
+
       - name: Build debug APK (regenerates Room schemas)
         run: gradle :app:clean :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Assert PRoot packaged in APK
+        run: |
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libproot.so' || {
+            echo "::error::libproot.so missing from APK — in-app Linux would stay MissingBinary."
+            exit 1
+          }
+          echo "libproot.so present in $APK"
 
       # C-032 — proof that the schemas are genuine: 2.json was
       # installed by the C-037 v2 step above (generated from the real
