@@ -32,7 +32,7 @@ import com.musa.ai.ui.theme.MusaColors
 /** Mahmoud blueprint EXACT (2026-12-13, a6da871): navy #050B11 + grid,
  * compact glass cards 14dp #0A141F thin cyan border, gradient buttons. */
 fun Modifier.blueprintGrid(): Modifier = this
-    .background(MusaColors.Obsidian)
+    .background(Brush.verticalGradient(listOf(Color(0xFF071826), MusaColors.Obsidian, Color(0xFF04121E))))
     .drawBehind {
         val step = 28.dp.toPx()
         val line = Color(0xFF12303F).copy(alpha = 0.55f)
@@ -50,8 +50,8 @@ fun BlueprintGlassCard(modifier: Modifier = Modifier, testTag: String? = null, c
             modifier.heightIn(min = 48.dp)
                 .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
                 .clip(shape)
-                .background(Brush.verticalGradient(listOf(Color(0xF20D1826), Color(0xF2070E18))))
-                .border(1.dp, MusaColors.GlassBorder, shape)
+                .background(Brush.verticalGradient(listOf(Color(0xE6142A3D), Color(0xE60A1826), Color(0xE605101C))))
+                .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha=0.45f), MusaColors.AccentIndigo.copy(alpha=0.65f), Color(0xFF7C3AED).copy(alpha=0.45f), Color(0xFF10B981).copy(alpha=0.5f))), shape)
                 .padding(12.dp),
             content = content
         )
@@ -66,7 +66,7 @@ fun BlueprintGradientButton(
     testTag: String? = null,
     content: @Composable RowScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(999.dp)
     CompositionLocalProvider(LocalContentColor provides Color(0xFF04222B)) {
         Row(
             modifier.heightIn(min = 48.dp)
@@ -102,3 +102,9 @@ fun BlueprintGlowOrb(modifier: Modifier = Modifier) {
             .border(1.dp, MusaColors.AccentIndigo.copy(alpha = 0.7f), CircleShape)
     )
 }
+
+/** Liquid Glass surface (blueprint b06ffa + Gemini): faux-glass, specular rim,
+ * iridescent edge, no Modifier.blur on text, no shadow on transparent. */
+@Composable
+fun LiquidGlassSurface(modifier: Modifier = Modifier, testTag: String? = null, content: @Composable ColumnScope.() -> Unit) =
+    BlueprintGlassCard(modifier, testTag, content)
