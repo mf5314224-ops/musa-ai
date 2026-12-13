@@ -316,8 +316,8 @@ class TesseractOcrEngine(
                             )
                             if (w.isNotEmpty() && box != null) {
                                 words += OcrLine(w, Rect(
-                                    (box.left * sx).toInt(), (box.top * sy).toInt(),
-                                    (box.right * sx).toInt(), (box.bottom * sy).toInt()))
+                                    (box[0] * sx).toInt(), (box[1] * sy).toInt(),
+                                    (box[2] * sx).toInt(), (box[3] * sy).toInt()))
                             }
                         } while (it.next(
                             com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_WORD))
