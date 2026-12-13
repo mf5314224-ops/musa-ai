@@ -56,6 +56,15 @@ data class MetricsSnapshot(
     /** Last recorded time from send() to first token / first reply. */
     val firstResponseLatencyMs: Long?,
     val firstResponseLatencyMeanMs: Double?,
+    /** First-token (send -> first visible token) distribution, measured only. */
+    val firstTokenP50Ms: Long? = null,
+    val firstTokenP90Ms: Long? = null,
+    val firstTokenMinMs: Long? = null,
+    val firstTokenSampleCount: Int = 0,
+    /** Model warm-up (background preload) last/mean duration, measured only. */
+    val warmUpLastMs: Long? = null,
+    val warmUpMeanMs: Double? = null,
+    val warmUpCount: Int = 0,
     /** Last recorded time from first audio chunk sent to first audio received (Gemini Live). */
     val voiceFirstAudioLatencyMs: Long?,
     val voiceFirstAudioLatencyMeanMs: Double?
@@ -73,7 +82,8 @@ fun aggregateSnapshot(
     steps: List<AgentStepEntity>,
     firstResponseLatencies: List<Long>,
     runDurations: List<Long>,
-    voiceLatencies: List<Long>
+    voiceLatencies: List<Long>,
+    warmUpDurations: List<Long> = emptyList()
 ): MetricsSnapshot {
     val latencies = stepLatencies(steps)
     return MetricsSnapshot(
@@ -91,6 +101,13 @@ fun aggregateSnapshot(
         runDurationMeanMs = mean(runDurations),
         firstResponseLatencyMs = firstResponseLatencies.lastOrNull(),
         firstResponseLatencyMeanMs = mean(firstResponseLatencies),
+        firstTokenP50Ms = percentile(firstResponseLatencies, 50.0),
+        firstTokenP90Ms = percentile(firstResponseLatencies, 90.0),
+        firstTokenMinMs = firstResponseLatencies.minOrNull(),
+        firstTokenSampleCount = firstResponseLatencies.size,
+        warmUpLastMs = warmUpDurations.lastOrNull(),
+        warmUpMeanMs = mean(warmUpDurations),
+        warmUpCount = warmUpDurations.size,
         voiceFirstAudioLatencyMs = voiceLatencies.lastOrNull(),
         voiceFirstAudioLatencyMeanMs = mean(voiceLatencies)
     )

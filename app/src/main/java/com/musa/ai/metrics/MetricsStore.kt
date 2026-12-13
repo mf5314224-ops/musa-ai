@@ -29,6 +29,7 @@ class MetricsStore(private val ledger: AgentLedger) {
     private val firstResponseLatencies = ArrayDeque<Long>()
     private val runDurations = ArrayDeque<Long>()
     private val voiceLatencies = ArrayDeque<Long>()
+    private val warmUpDurations = ArrayDeque<Long>()
 
     /** Time from send() to the first token (on-device) or first reply (cloud). */
     fun recordFirstResponseLatency(ms: Long) {
@@ -57,6 +58,15 @@ class MetricsStore(private val ledger: AgentLedger) {
         }
     }
 
+    /** Background model preload duration (warm-up), measured on this device. */
+    fun recordWarmUp(ms: Long) {
+        if (ms < 0) return
+        synchronized(lock) {
+            warmUpDurations.addLast(ms)
+            while (warmUpDurations.size > MAX_SAMPLES) warmUpDurations.removeFirst()
+        }
+    }
+
     /** Full snapshot: ledger aggregates + the in-memory rolling latencies. */
     suspend fun collectSnapshot(): MetricsSnapshot {
         val runs = try {
@@ -72,11 +82,13 @@ class MetricsStore(private val ledger: AgentLedger) {
         val firstResponse: List<Long>
         val durations: List<Long>
         val voice: List<Long>
+        val warmUps: List<Long>
         synchronized(lock) {
             firstResponse = firstResponseLatencies.toList()
             durations = runDurations.toList()
             voice = voiceLatencies.toList()
+            warmUps = warmUpDurations.toList()
         }
-        return aggregateSnapshot(runs, steps, firstResponse, durations, voice)
+        return aggregateSnapshot(runs, steps, firstResponse, durations, voice, warmUps)
     }
 }
