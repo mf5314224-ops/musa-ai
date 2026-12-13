@@ -1396,8 +1396,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * displayed user message keeps the original text.
      */
     private fun withTips(prompt: String, tips: List<String>): String {
-        if (tips.isEmpty()) return prompt
-        return "ملاحظات من تصحيحات سابقة (التزم بها):\n" +
+        // All112b: clear-answer contract on every path (cloud + on-device).
+        val head = AnswerContract.SYSTEM
+        if (tips.isEmpty()) return head + "\n\n" + prompt
+        return head + "\nملاحظات من تصحيحات سابقة (التزم بها):\n" +
             tips.joinToString("\n") { "- $it" } + "\n\n$prompt"
     }
 

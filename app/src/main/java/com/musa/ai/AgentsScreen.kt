@@ -695,7 +695,7 @@ fun AgentsScreen(onBack: () -> Unit) {
 
         // ---- Latest result / evidence ------------------------------------
         if (snapshot.latestResultText.isNotBlank()) {
-            Text("آخر نتيجة من الوكلاء", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("آخر نتيجة من الوكلاء — " + AgentEvidence.label(true, snapshot.latestResultText), fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Spacer(Modifier.height(6.dp))
             Card(
                 modifier = Modifier.fillMaxWidth(),
