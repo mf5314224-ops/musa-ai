@@ -144,6 +144,26 @@ fun ProofDashboardScreen(
                         snapshot.firstResponseLatencyMeanMs?.let { "${"%.0f".format(it)} مللي ثانية" } ?: "—"
                     )
                     MeasuredRow(
+                        "أول توكن (p50) — ${snapshot.firstTokenSampleCount} قياس",
+                        snapshot.firstTokenP50Ms?.let { "$it مللي ثانية" } ?: "—"
+                    )
+                    MeasuredRow(
+                        "أول توكن (p90)",
+                        snapshot.firstTokenP90Ms?.let { "$it مللي ثانية" } ?: "—"
+                    )
+                    MeasuredRow(
+                        "أول توكن (الأسرع)",
+                        snapshot.firstTokenMinMs?.let { "$it مللي ثانية" } ?: "—"
+                    )
+                    MeasuredRow(
+                        "تسخين النموذج في الخلفية (آخر مرة) — ${snapshot.warmUpCount} مرة",
+                        snapshot.warmUpLastMs?.let { "$it مللي ثانية" } ?: "—"
+                    )
+                    MeasuredRow(
+                        "تسخين النموذج (المتوسط)",
+                        snapshot.warmUpMeanMs?.let { "${"%.0f".format(it)} مللي ثانية" } ?: "—"
+                    )
+                    MeasuredRow(
                         "زمن أول صوت (آخر قياس)",
                         snapshot.voiceFirstAudioLatencyMs?.let { "$it مللي ثانية" } ?: "—"
                     )
@@ -391,6 +411,14 @@ fun ProofDashboardScreen(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                    val firstTokenMs = trace.firstTokenTimeMs?.let { it - trace.startTimeMs }
+                    val totalMs = trace.finishTimeMs?.let { it - trace.startTimeMs }
+                    Text(
+                        text = "أول توكن: ${firstTokenMs?.let { "$it مللي ثانية" } ?: "—"} • " +
+                            "الإجمالي: ${totalMs?.let { "$it مللي ثانية" } ?: "—"}",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (trace.thinkingWas == true) {
                         Text(

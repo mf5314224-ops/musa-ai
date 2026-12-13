@@ -241,6 +241,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var generationJob: Job? = null
     /** C-047 — the in-flight model download, so the UI can cancel it. */
     private var downloadJob: Job? = null
+    /** Background model warm-up (preload) job; never blocks the UI. */
+    private var warmUpJob: Job? = null
 
     /**
      * Fix 1 (Correction D) — the ACTIVE conversation id. Every
@@ -301,6 +303,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch { _ui.collect { if (!it.isGenerating) drainQueueIfIdle() } }
         refreshDownloaded()
+        // Speed: preload the selected downloaded model in the
+        // background so the first send does not pay engine load.
+        // Skipped when cloud answers (local load would waste RAM).
+        if (!_ui.value.cloudEnabled) warmUpModel()
         refreshMemoryLists()
         restoreConversation()
     }
@@ -425,6 +431,41 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(downloadedIds = downloaded, resumedBytes = resumed)
         }
         if (downloaded.isNotEmpty()) markEnteredChat()
+    }
+
+    /**
+     * Model warm-up: preload the selected model into the engine in
+     * the background (measured into MetricsStore). No-op when the
+     * model is not downloaded, already loaded/loading, or a
+     * generation is running. Failure is silent (state back to
+     * NOT_LOADED) — the normal send path retries the load and
+     * reports honestly there. Never downloads anything.
+     */
+    fun warmUpModel() {
+        val state = _ui.value
+        val model = state.selectedModel
+        if (state.isGenerating || state.engineState == EngineState.LOADING) return
+        if (model.id !in state.downloadedIds) return
+        if (repository.isLoaded(model.id)) {
+            _ui.update { it.copy(engineState = EngineState.READY) }
+            return
+        }
+        warmUpJob?.cancel()
+        warmUpJob = viewModelScope.launch {
+            _ui.update { it.copy(engineState = EngineState.LOADING, engineError = null) }
+            val started = System.currentTimeMillis()
+            val loaded = repository.loadModel(model, _ui.value.backend)
+            // A model/backend switch during warm-up wins: only
+            // publish READY if this model is still the selected one.
+            if (_ui.value.selectedModel.id != model.id) return@launch
+            if (loaded.isSuccess) {
+                metricsStore.recordWarmUp(System.currentTimeMillis() - started)
+                _ui.update { it.copy(engineState = EngineState.READY, engineError = null) }
+            } else {
+                Log.w("MusaWarmUp", "warm-up failed for ${model.id}: ${loaded.exceptionOrNull()?.message}")
+                _ui.update { it.copy(engineState = EngineState.NOT_LOADED) }
+            }
+        }
     }
 
     /**
@@ -580,7 +621,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // now: it waits for a running generation instead of
         // racing native prefill, so it runs in a launched job
         // and the state update below no longer waits for it.
-        viewModelScope.launch { repository.unload() }
+        warmUpJob?.cancel()
+        viewModelScope.launch { repository.unload(); warmUpModel() }
         _ui.update {
             it.copy(
                 selectedModel = model,
@@ -592,7 +634,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBackend(backend: BackendChoice) {
         prefs.edit().putString("backend", backend.name).apply()
-        viewModelScope.launch { repository.unload() }
+        warmUpJob?.cancel()
+        viewModelScope.launch { repository.unload(); warmUpModel() }
         _ui.update { it.copy(backend = backend, engineState = EngineState.NOT_LOADED) }
     }
 
@@ -768,6 +811,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 result.onSuccess {
                     refreshDownloaded()
                     markEnteredChat()
+                    if (_ui.value.selectedModel.id == model.id) warmUpModel()
                     _ui.update {
                         it.copy(downloadState = DownloadState.Idle, downloadingModelId = null)
                     }
