@@ -1,7 +1,10 @@
 package com.musa.ai.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -68,6 +71,7 @@ fun MusaTheme(
         MaterialTheme(
             colorScheme = (if (darkTheme) MusaDarkColors else MusaLightColors).let { if (seed == null) it else it.copy(primary = seed, secondary = seed) },
             typography = MusaTypography,
+            shapes = Shapes(extraSmall=RoundedCornerShape(12.dp), small=RoundedCornerShape(16.dp), medium=RoundedCornerShape(24.dp), large=RoundedCornerShape(28.dp), extraLarge=RoundedCornerShape(32.dp)),
             content = content
         )
     }

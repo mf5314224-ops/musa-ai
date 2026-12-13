@@ -37,24 +37,24 @@ object MusaColors {
 
     // Dark — OLED Deep Obsidian & Glassmorphism identity (2026-12-07).
     /** Deep Obsidian background. */
-    val Obsidian = Color(0xFF0D0E12)
+    val Obsidian = Color(0xFF050B14) // blueprint deep navy
     val BackgroundDark = Obsidian
     /** Card surface. */
-    val CardSurface = Color(0xFF16181F)
+    val CardSurface = Color(0xCC0B1626) // translucent glass navy
     val SurfaceDark = CardSurface
     /** Slightly lighter surface for inputs / nested cards. */
-    val CardSurfaceVariant = Color(0xFF1E212B)
+    val CardSurfaceVariant = Color(0xB3122438)
     val SurfaceVariantDark = CardSurfaceVariant
     val TextPrimaryDark = Color(0xFFF1F2F4)
-    val TextSecondaryDark = Color(0xFF9AA0AB)
+    val TextSecondaryDark = Color(0xFF8FB3C7)
 
     /** Hairline glass border: 1.dp, white at 8% alpha. */
-    val GlassBorder = Color.White.copy(alpha = 0.08f)
+    val GlassBorder = Color(0xFF00E5FF).copy(alpha = 0.28f)
 
     /** Electric calm accent — indigo end of the gradient. */
-    val AccentIndigo = Color(0xFF6366F1)
+    val AccentIndigo = Color(0xFF00B8FF) // blueprint cyan
     /** Electric calm accent — sky end of the gradient. */
-    val AccentSky = Color(0xFF38BDF8)
+    val AccentSky = Color(0xFF00FFC6) // blueprint teal
     /** Accent gradient (indigo → sky), horizontal. */
     val AccentGradient: Brush = Brush.horizontalGradient(
         listOf(AccentIndigo, AccentSky)
@@ -65,7 +65,7 @@ object MusaColors {
     )
 
     /** Emerald success. */
-    val SuccessEmerald = Color(0xFF10B981)
+    val SuccessEmerald = Color(0xFF2DFF7A)
     /** Amber — approval cards. */
     val ApprovalAmber = Color(0xFFF59E0B)
     /** Coral red — emergency stop / kill switch. */
