@@ -135,6 +135,12 @@ fun VoiceScreen(
     }
 
     fun toggleMic() {
+        // Barge-in: tapping while Musa speaks interrupts him first.
+        if (voiceState.state == VoiceState.SPEAKING) {
+            session.stop()
+            orderNotice = "قاطعت موسى — اضغط الميكروفون واتكلم."
+            return
+        }
         if (session.isActive) {
             session.stop()
             return
@@ -227,7 +233,7 @@ fun VoiceScreen(
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
         Text(
-            text = if (session.isActive) "اضغط الميكروفون مرة أخرى للإيقاف" else "اضغط الميكروفون وابدأ الكلام",
+            text = com.musa.ai.BargeInLabel.hint(voiceState.state == VoiceState.SPEAKING, session.isActive),
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterHorizontally)
