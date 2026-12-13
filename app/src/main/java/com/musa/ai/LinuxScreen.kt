@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,10 +44,10 @@ import kotlinx.coroutines.withContext
  *    [LinuxRuntimeStatus.arabicDescription]). Until a real proot
  *    binary AND a real complete rootfs are on disk, the honest state
  *    is "لينكس غير مثبّت" — this screen never claims otherwise.
- *  - The install button is DISABLED while the download is
- *    unconfigured ([LinuxRootfsConfig.isDownloadConfigured] is false:
- *    downloadUrl/sha256 are null by design). There is no downloader
- *    and no extractor yet, so there is nothing to start.
+ *  - Install uses the pinned rootfs ([LinuxRootfsPin], verified
+ *    SHA-256) via [LinuxDownloader]: Range-resume download, hash
+ *    gate before extract, cancel keeps .part. Runtime config
+ *    defaults stay null by design; the pin is the only source.
  *  - Commands run only in [LinuxRuntimeState.Ready], via
  *    [LinuxRuntime.execute()] on Dispatchers.IO (never the main
  *    thread), with the runtime's own timeout and output cap.
@@ -75,6 +76,10 @@ fun LinuxScreen(onBack: () -> Unit) {
     var running by remember { mutableStateOf(false) }
     var runJob by remember { mutableStateOf<Job?>(null) }
     var lastResult by remember { mutableStateOf<LinuxExecResult?>(null) }
+    var installing by remember { mutableStateOf(false) }
+    var installProgress by remember { mutableStateOf<LinuxInstallProgress?>(null) }
+    var installError by remember { mutableStateOf<String?>(null) }
+    var downloader by remember { mutableStateOf<LinuxDownloader?>(null) }
 
     // Re-detect on open (cheap stat calls, off the main thread).
     LaunchedEffect(Unit) {
@@ -88,7 +93,9 @@ fun LinuxScreen(onBack: () -> Unit) {
     }
 
     val isReady = status.state == LinuxRuntimeState.Ready
-    val downloadConfigured = runtime.config.rootfs.isDownloadConfigured
+    // Pinned source (LinuxRootfsPin): runtime defaults stay null by
+    // design (tests assert that); install uses the verified pin.
+    val downloadConfigured = LinuxRootfsPin.config.isDownloadConfigured
     val timeoutSeconds = runtime.config.defaultTimeoutMs / 1000
 
     Column(
@@ -105,7 +112,7 @@ fun LinuxScreen(onBack: () -> Unit) {
             TextButton(onClick = onBack) { Text("رجوع") }
         }
         Text(
-            "مرحلة التأسيس فقط: يعرض الحالة الحقيقية على الجهاز، ولا يثبّت شيئًا بعد.",
+            "حالة لينكس الحقيقية على الجهاز، مع تثبيت من مصدر مثبّت البصمة.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -143,24 +150,93 @@ fun LinuxScreen(onBack: () -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
 
-        // -- Install: disabled while no rootfs source is configured.
-        // No downloader/extractor exists yet, so nothing can start.
+        // -- Install: pinned Ubuntu rootfs via LinuxDownloader.
+        // Download is Range-resumable, SHA-256 verified BEFORE extract;
+        // cancel keeps the .part file for resume. Blocking work on IO.
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("التثبيت", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (downloadConfigured) {
-                        "مصدر نظام لينكس مضبوط، لكن أداة التنزيل والاستخراج لم تُبنَ بعد."
-                    } else {
-                        "التثبيت غير متاح بعد: لم يُختر مصدر موثوق لنظام لينكس " +
-                            "ولم تُثبَّت بصمة التحقق (SHA-256) بعد. " +
-                            "لن يتم تنزيل أي شيء حتى يحدث ذلك."
+                    when {
+                        isReady -> "لينكس مثبّت وجاهز."
+                        installing -> when (installProgress?.phase) {
+                            LinuxInstallPhase.Verifying -> "جارٍ التحقق من بصمة الملف…"
+                            LinuxInstallPhase.Extracting -> "جارٍ فك ملفات لينكس…"
+                            LinuxInstallPhase.Done -> "اكتمل التثبيت."
+                            else -> {
+                                val done = installProgress?.downloadedBytes ?: 0
+                                val total = installProgress?.totalBytes
+                                    ?: LinuxRootfsPin.SIZE_BYTES
+                                "جارٍ التحميل: ${done / 1_000_000} من " +
+                                    "${total / 1_000_000} ميجابايت"
+                            }
+                        }
+                        else -> "سيتم تحميل نظام لينكس " +
+                            "(${LinuxRootfsPin.SIZE_BYTES / 1_000_000} ميجابايت) " +
+                            "والتحقق من بصمته (SHA-256) قبل التثبيت. " +
+                            "يمكن الإيقاف والاستكمال لاحقًا."
                     },
                     style = MaterialTheme.typography.bodyMedium
                 )
+                if (installing) {
+                    Spacer(Modifier.height(8.dp))
+                    val p = installProgress
+                    if (p != null && p.phase == LinuxInstallPhase.Downloading &&
+                        p.totalBytes > 0
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { p.downloadedBytes.toFloat() / p.totalBytes },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                installError?.let { error ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
-                    Text("تثبيت لينكس")
+                if (installing) {
+                    OutlinedButton(
+                        onClick = { downloader?.cancel() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("إيقاف التحميل (يمكن الاستكمال)") }
+                } else {
+                    Button(
+                        onClick = {
+                            if (!downloadConfigured) return@Button
+                            installing = true
+                            installError = null
+                            installProgress = null
+                            val dl = LinuxDownloader(runtime)
+                            downloader = dl
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        dl.install { progress ->
+                                            installProgress = progress
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    installError = e.message
+                                        ?: "فشل تثبيت لينكس"
+                                } finally {
+                                    installing = false
+                                    downloader = null
+                                    status = withContext(Dispatchers.IO) {
+                                        runtime.detect()
+                                    }
+                                }
+                            }
+                        },
+                        enabled = downloadConfigured && !isReady,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (isReady) "لينكس مثبّت" else "تثبيت لينكس") }
                 }
             }
         }
