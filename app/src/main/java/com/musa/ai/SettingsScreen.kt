@@ -1,6 +1,8 @@
 package com.musa.ai
 
 import com.musa.ai.ui.components.BlueprintGlassCard
+import com.musa.ai.ui.components.BlueprintGradientButton
+import com.musa.ai.ui.components.blueprintGrid
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -104,7 +106,7 @@ fun SettingsScreen(
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxSize().blueprintGrid()
             .verticalScroll(rememberScrollState())
     ) {
         Row(
@@ -177,7 +179,7 @@ fun SettingsScreen(
                     }
                     Row(modifier = Modifier.fillMaxWidth()) {
                         if (!downloaded) {
-                            Button(
+                            BlueprintGradientButton(
                                 onClick = { onDownloadModel(model) },
                                 enabled = !isDownloading
                             ) {

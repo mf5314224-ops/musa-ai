@@ -1,6 +1,8 @@
 package com.musa.ai
 
 import com.musa.ai.ui.components.BlueprintGlassCard
+import com.musa.ai.ui.components.BlueprintGradientButton
+import com.musa.ai.ui.components.blueprintGrid
 import com.musa.ai.ui.components.BlueprintGlowOrb
 
 import androidx.compose.foundation.background
@@ -53,9 +55,9 @@ fun DownloadScreen(
 ) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxSize().blueprintGrid()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp)
+            .padding(14.dp)
     ) {
         // Blueprint onboarding: glow orb hero.
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -161,7 +163,7 @@ private fun CloudChoiceCard(onOpenSettings: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(10.dp))
-        Button(
+        BlueprintGradientButton(
             onClick = onOpenSettings,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -206,7 +208,7 @@ fun ModelCard(
             if (isDownloading) {
                 CircularProgressIndicator()
             } else if (!downloaded) {
-                Button(onClick = onDownload, modifier = Modifier.semantics { contentDescription = "download-" + model.id }) {
+                BlueprintGradientButton(onClick = onDownload, modifier = Modifier.semantics { contentDescription = "download-" + model.id }) {
                     // Resume shows what it is: the kept part is not
                     // downloaded again, only the remainder.
                     Text(if (resumedBytes > 0) "استكمال التحميل" else "تحميل")

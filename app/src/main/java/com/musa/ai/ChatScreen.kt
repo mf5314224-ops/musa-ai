@@ -2,6 +2,8 @@ package com.musa.ai
 
 import androidx.compose.foundation.BorderStroke
 import com.musa.ai.ui.components.BlueprintGlassCard
+import com.musa.ai.ui.components.BlueprintGradientButton
+import com.musa.ai.ui.components.blueprintGrid
 import com.musa.ai.ui.components.BlueprintGlowOrb
 
 import androidx.compose.foundation.background
@@ -71,19 +73,19 @@ fun ChatScreen(
             listState.animateScrollToItem(state.messages.size - 1)
         }
     }
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().blueprintGrid()) {
         // Top bar: app name + on-device / cloud badge + actions.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MusaCard)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "موسى AI",
-                    fontSize = 20.sp,
+                    fontSize = 17.sp, maxLines = 1,
                     fontWeight = FontWeight.Bold,
                     color = MusaPrimary
                 )
@@ -93,7 +95,7 @@ fun ChatScreen(
                     } else {
                         "على الجهاز — ${state.selectedModel.displayName}"
                     },
-                    fontSize = 13.sp,
+                    fontSize = 11.sp, maxLines = 1,
                     color = if (state.cloudEnabled && state.geminiKey.isNotBlank()) {
                         MusaAccent
                     } else {
@@ -113,11 +115,11 @@ fun ChatScreen(
             )
             Spacer(modifier = Modifier.width(12.dp))
             TextButton(onClick = onOpenMemory) {
-                Text(text = "الذاكرة", fontSize = 14.sp, color = MusaAccent)
+                Text(text = "الذاكرة", fontSize = 12.sp, color = MusaAccent, maxLines = 1)
             }
             // Phase 3.0 — voice entry point + proof dashboard entry.
             TextButton(onClick = onOpenDashboard) {
-                Text(text = "لوحة الإثبات", fontSize = 14.sp, color = MusaAccent)
+                Text(text = "لوحة الإثبات", fontSize = 12.sp, color = MusaAccent, maxLines = 1)
             }
             IconButton(onClick = onOpenVoice) {
                 Icon(Icons.Filled.Mic, contentDescription = "المحادثة الصوتية")
@@ -227,7 +229,7 @@ fun MessageBubble(
         horizontalArrangement = if (isUser) Arrangement.Start else Arrangement.End
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.28f)),
             color = if (isUser) MusaUserBubble else MusaModelBubble,
             shadowElevation = 1.dp,
@@ -268,7 +270,7 @@ fun MessageBubble(
                             maxLines = 3
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Button(onClick = {
+                            BlueprintGradientButton(onClick = {
                                 if (correctionText.isNotBlank()) {
                                     onCorrect(message.id, correctionText)
                                     correctionText = ""

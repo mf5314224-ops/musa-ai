@@ -1,6 +1,8 @@
 package com.musa.ai
 
 import com.musa.ai.ui.components.BlueprintGlassCard
+import com.musa.ai.ui.components.BlueprintGradientButton
+import com.musa.ai.ui.components.blueprintGrid
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -72,7 +74,7 @@ fun ProofDashboardScreen(
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxSize().blueprintGrid()
             .verticalScroll(rememberScrollState())
     ) {
         // Top bar.
@@ -189,7 +191,7 @@ fun ProofDashboardScreen(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Button(
+            BlueprintGradientButton(
                 onClick = onRunBenchmark,
                 enabled = !benchmarkRunning,
                 modifier = Modifier.fillMaxWidth()

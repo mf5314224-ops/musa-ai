@@ -41,13 +41,13 @@ import com.musa.ai.voice.VoiceScreen
 // exist in MusaChatScreen.kt and ChatDrawer.kt, backed by
 // ChatViewModel.showLinux/toggleLinux and showPlugins/togglePlugins.
 
-val MusaBackground = Color(0xFFF4F6F9)
-val MusaCard = Color(0xFFFFFFFF)
-val MusaPrimary = Color(0xFF1E293B)
-val MusaAccent = Color(0xFF0E7490)
-val MusaOnDeviceGreen = Color(0xFF15803D)
-val MusaUserBubble = Color(0xFF0E7490)
-val MusaModelBubble = Color(0xFFFFFFFF)
+val MusaBackground = Color(0xFF050B11) // blueprint navy
+val MusaCard = Color(0xFF0A141F) // blueprint glass
+val MusaPrimary = Color(0xFFF8FAFC)
+val MusaAccent = Color(0xFF00DEFF) // blueprint cyan
+val MusaOnDeviceGreen = Color(0xFF10B981)
+val MusaUserBubble = Color(0xFF0B3B3A) // blueprint teal bubble
+val MusaModelBubble = Color(0xFF0A141F)
 
 class MainActivity : ComponentActivity() {
     // PiP wiring (LiveWindowPip.kt, staged CI #213):
@@ -136,11 +136,7 @@ fun MusaApp() {
         vm.togglePlugins(false)
     }
     // Fix 4 — dark mode: SYSTEM follows the system, LIGHT / DARK force it.
-    val darkTheme = when (ui.darkMode) {
-        DarkModePreference.DARK -> true
-        DarkModePreference.LIGHT -> false
-        DarkModePreference.SYSTEM -> isSystemInDarkTheme()
-    }
+    val darkTheme = true // blueprint dark-only
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         // Musa Conversational UI prototype (2026-12-06): MusaTheme replaces
         // the inline lightColorScheme. The old ChatScreen.kt stays intact —
