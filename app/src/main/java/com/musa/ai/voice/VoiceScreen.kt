@@ -1,6 +1,8 @@
 package com.musa.ai.voice
 
 import com.musa.ai.ui.components.BlueprintGlassCard
+import com.musa.ai.ui.components.BlueprintGradientButton
+import com.musa.ai.ui.components.blueprintGrid
 import com.musa.ai.ui.components.BlueprintGlowOrb
 
 import android.Manifest
@@ -145,7 +147,7 @@ fun VoiceScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().blueprintGrid()) {
         // Top bar.
         Row(
             modifier = Modifier
@@ -183,7 +185,7 @@ fun VoiceScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                BlueprintGradientButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
                     Text("فتح الإعدادات")
                 }
             
@@ -271,7 +273,7 @@ fun VoiceScreen(
                     fontSize = 13.sp, color = Color(0xFFB91C1C))
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
+                    BlueprintGradientButton(onClick = {
                         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                             val ok = AgentOrderChannel.writeOrder(
                                 order.target, order.council, order.text, source = "voice")
