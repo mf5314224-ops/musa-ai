@@ -75,6 +75,12 @@ android {
         }
     }
     packaging {
+        // libproot.so must be EXTRACTED to nativeLibraryDir so it can
+        // be executed (W^X blocks exec from filesDir; page-aligned
+        // in-APK libs are not real files). Legacy packaging extracts.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
