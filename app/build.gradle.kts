@@ -5,7 +5,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
-    id("app.cash.paparazzi") version "1.3.5"
     id("io.github.takahirom.roborazzi")
 }
 
@@ -158,11 +157,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
-    testImplementation("app.cash.paparazzi:paparazzi:1.3.5")
-    // Roborazzi 1-test proof (2026-12-12): Paparazzi 1.3.5 reporter
-    // crashes on Gradle 8.13 and 2.0.0-alpha05.1 is AGP-9-only, so
-    // screenshot proof moves to Robolectric Native Graphics.
-    // Paparazzi stays untouched until this proof records a PNG in CI.
+    // Roborazzi (2026-12-13): Paparazzi removed after 21 PNGs recorded
+    // in CI 249; screenshot proof is Robolectric Native Graphics.
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
     // C-041 — instrumented-test deps for SecondVirtualDisplayExperimentTest
@@ -221,7 +217,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("java.net.preferIPv4Stack", "true")
 }
 
-// Roborazzi proof: keep goldens in the existing snapshots path so the
+// Roborazzi: keep goldens in the existing snapshots path so the
 // CI zip/count steps and the visual-approval gate see the same folder.
 roborazzi {
     outputDir.set(file("src/test/snapshots/images"))
