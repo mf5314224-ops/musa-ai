@@ -835,16 +835,23 @@ class ExecutionEngine(
     private suspend fun analyseFrame(step: Step, frame: Bitmap): Boolean {
         return try {
             val target = step.targetText
-            val ocrText = ocrEngine?.let { engine ->
+            val ocrResult = ocrEngine?.let { engine ->
                 if (!engine.isAvailable()) null
-                else {
-                    val result = engine.recognize(frame)
-                    if (result.available) result.fullText else null
-                }
+                else engine.recognize(frame).takeIf { it.available }
             }
+            val ocrText = ocrResult?.fullText
             if (target != null && ocrText != null && target in ocrText) {
-                service.audit("engine", "capture located '$target' via OCR", "ok")
-                true
+                // OCR control loop: tap the located word centre, not just
+                // confirm presence. No box = no blind tap.
+                val centre = ocrResult?.let { OcrTargetLocator.locate(it.lines, target) }
+                if (centre != null) {
+                    val tapped = service.tapAt(centre.first, centre.second)
+                    service.audit("engine", "capture OCR tap '$target' at ${centre.first},${centre.second}", if (tapped) "ok" else "failed")
+                    tapped
+                } else {
+                    service.audit("engine", "capture located '$target' via OCR, no box to tap", "ok")
+                    true
+                }
             } else {
                 val visionText = visionAnalyser?.let { analyser ->
                     if (!analyser.isAvailable()) null else analyser.analyse(frame)

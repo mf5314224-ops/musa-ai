@@ -287,7 +287,7 @@ class TesseractOcrEngine(
             else freshScaled.copy(Bitmap.Config.ARGB_8888, false)
             argb = freshArgb
             val api = TessBaseAPI()
-            val text = try {
+            val (text, wordLines) = try {
                 if (!api.init(tessDataDir.absolutePath, languages)) {
                     return@withContext OcrResult(
                         "", emptyList(), "tesseract-$languages", false,
@@ -297,7 +297,34 @@ class TesseractOcrEngine(
                     )
                 }
                 api.setImage(freshArgb)
-                api.getUTF8Text() ?: ""
+                val full = api.getUTF8Text() ?: ""
+                // Word boxes for the control loop, scaled back to the
+                // original bitmap so tap coordinates match the screen.
+                val sx = bitmap.width.toFloat() / freshArgb.width.coerceAtLeast(1)
+                val sy = bitmap.height.toFloat() / freshArgb.height.coerceAtLeast(1)
+                val words = mutableListOf<OcrLine>()
+                try {
+                    val it = api.resultIterator
+                    if (it != null) {
+                        it.begin()
+                        do {
+                            val w = it.getUTF8Text(
+                                com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_WORD
+                            )?.trim().orEmpty()
+                            val box = it.boundingBox(
+                                com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_WORD
+                            )
+                            if (w.isNotEmpty() && box != null) {
+                                words += OcrLine(w, Rect(
+                                    (box.left * sx).toInt(), (box.top * sy).toInt(),
+                                    (box.right * sx).toInt(), (box.bottom * sy).toInt()))
+                            }
+                        } while (it.next(
+                            com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_WORD))
+                        it.delete()
+                    }
+                } catch (e: Exception) { /* boxes optional; full text still valid */ }
+                full to words
             } finally {
                 try {
                     api.recycle()
@@ -307,7 +334,9 @@ class TesseractOcrEngine(
             }
             OcrResult(
                 fullText = text.trim(),
-                lines = text.lines().filter { it.isNotBlank() }.map { OcrLine(it.trim(), null) },
+                lines = wordLines.ifEmpty {
+                    text.lines().filter { it.isNotBlank() }.map { OcrLine(it.trim(), null) }
+                },
                 engineUsed = "tesseract-$languages",
                 available = true
             )
