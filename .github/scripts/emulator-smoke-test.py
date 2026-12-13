@@ -251,7 +251,7 @@ def find_download_button(root):
     """
     for node in root.iter("node"):
         if (node.get("content-desc") or "") == "download-qwen3.5-4b" and node_fully_on_screen(node):
-            log(f"download button by content-desc bounds={node.get('bounds')}")
+            log(f"download button by content-desc bounds={node.get('bounds')} clickable={node.get('clickable')} enabled={node.get('enabled')}")
             return node
     label = find_node(root, "Qwen3.5 4B")
     texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
@@ -650,6 +650,9 @@ def main():
             time.sleep(2)
             root = dump_ui()
             continue
+        # Settle after scroll: a tap during scroll fling is consumed
+        # as a scroll-stop, not a click (suspected CI270/273 miss).
+        time.sleep(2)
         tap_node(dl)
         for _poll in range(15):
             time.sleep(1)
@@ -683,6 +686,11 @@ def main():
         return 0
     if not started_ui:
         screencap(args.out_dir, "02-download-tap-missed.png")
+        try:
+            ET.ElementTree(root).write(os.path.join(
+                args.out_dir, "02-download-tap-missed.xml"))
+        except Exception as exc:
+            log(f"tap-missed xml dump failed: {exc}")
         fail("default-model download button tap never produced the "
              "downloading UI (إيقاف مؤقت); see 02-download-tap-missed.png")
     root = dump_ui()
