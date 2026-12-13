@@ -138,7 +138,11 @@ fun VoiceScreen(
         // Barge-in: tapping while Musa speaks interrupts him first.
         if (voiceState.state == VoiceState.SPEAKING) {
             session.stop()
-            orderNotice = "قاطعت موسى — اضغط الميكروفون واتكلم."
+            val granted = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            orderNotice = com.musa.ai.VoiceRestart.afterBargeIn(granted)
+            if (granted) session.start()
             return
         }
         if (session.isActive) {
