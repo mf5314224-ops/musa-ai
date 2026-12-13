@@ -13,12 +13,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 
-private val MusaLightColors = lightColorScheme(
+private val MusaLightColors = darkColorScheme( // blueprint dark-only, light pref renders same
     background = MusaColors.BackgroundLight,
     surface = MusaColors.SurfaceLight,
     surfaceVariant = MusaColors.SurfaceVariantLight,
     primary = MusaColors.MusaBlue,
-    onPrimary = MusaColors.UserBubbleText,
+    onPrimary = Color(0xFF04222B),
     secondary = MusaColors.MusaBlue,
     onSurface = MusaColors.TextPrimaryLight,
     onSurfaceVariant = MusaColors.TextSecondaryLight,
@@ -33,7 +33,7 @@ private val MusaDarkColors = darkColorScheme(
     surface = MusaColors.CardSurface,
     surfaceVariant = MusaColors.CardSurfaceVariant,
     primary = MusaColors.AccentIndigo,
-    onPrimary = Color.White,
+    onPrimary = Color(0xFF04222B),
     secondary = MusaColors.AccentSky,
     tertiary = MusaColors.AccentSky,
     onSurface = MusaColors.TextPrimaryDark,
@@ -71,7 +71,7 @@ fun MusaTheme(
         MaterialTheme(
             colorScheme = (if (darkTheme) MusaDarkColors else MusaLightColors).let { if (seed == null) it else it.copy(primary = seed, secondary = seed) },
             typography = MusaTypography,
-            shapes = Shapes(extraSmall=RoundedCornerShape(12.dp), small=RoundedCornerShape(16.dp), medium=RoundedCornerShape(24.dp), large=RoundedCornerShape(28.dp), extraLarge=RoundedCornerShape(32.dp)),
+            shapes = Shapes(extraSmall=RoundedCornerShape(8.dp), small=RoundedCornerShape(12.dp), medium=RoundedCornerShape(14.dp), large=RoundedCornerShape(16.dp), extraLarge=RoundedCornerShape(20.dp)),
             content = content
         )
     }

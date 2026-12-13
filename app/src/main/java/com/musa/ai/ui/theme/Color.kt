@@ -20,12 +20,12 @@ import androidx.compose.ui.graphics.Color
  */
 object MusaColors {
     // Light (legacy calm palette — unchanged).
-    val BackgroundLight = Color(0xFFF7F7F8)
-    val SurfaceLight = Color(0xFFFFFFFF)
-    val SurfaceVariantLight = Color(0xFFEAF0FA)
-    val TextPrimaryLight = Color(0xFF20242B)
-    val TextSecondaryLight = Color(0xFF6B7280)
-    val MusaBlue = Color(0xFF536F9B)
+    val BackgroundLight = Color(0xFF050B11)
+    val SurfaceLight = Color(0xFF0A141F)
+    val SurfaceVariantLight = Color(0xFF101E2E)
+    val TextPrimaryLight = Color(0xFFF8FAFC)
+    val TextSecondaryLight = Color(0xFF94A3B8)
+    val MusaBlue = Color(0xFF00DEFF)
     val MusaBlueDark = Color(0xFF42597C)
     val AccentLight = Color(0xFFEAF0FA)
     val Success = Color(0xFF23845B)
@@ -37,24 +37,24 @@ object MusaColors {
 
     // Dark — OLED Deep Obsidian & Glassmorphism identity (2026-12-07).
     /** Deep Obsidian background. */
-    val Obsidian = Color(0xFF050B14) // blueprint deep navy
+    val Obsidian = Color(0xFF050B11) // blueprint deep navy
     val BackgroundDark = Obsidian
     /** Card surface. */
-    val CardSurface = Color(0xCC0B1626) // translucent glass navy
+    val CardSurface = Color(0xE60A141F) // translucent glass navy
     val SurfaceDark = CardSurface
     /** Slightly lighter surface for inputs / nested cards. */
-    val CardSurfaceVariant = Color(0xB3122438)
+    val CardSurfaceVariant = Color(0xE6101E2E)
     val SurfaceVariantDark = CardSurfaceVariant
     val TextPrimaryDark = Color(0xFFF1F2F4)
-    val TextSecondaryDark = Color(0xFF8FB3C7)
+    val TextSecondaryDark = Color(0xFF94A3B8)
 
     /** Hairline glass border: 1.dp, white at 8% alpha. */
-    val GlassBorder = Color(0xFF00E5FF).copy(alpha = 0.28f)
+    val GlassBorder = Color(0xFF00DEFF).copy(alpha = 0.35f)
 
     /** Electric calm accent — indigo end of the gradient. */
-    val AccentIndigo = Color(0xFF00B8FF) // blueprint cyan
+    val AccentIndigo = Color(0xFF00DEFF) // blueprint cyan
     /** Electric calm accent — sky end of the gradient. */
-    val AccentSky = Color(0xFF00FFC6) // blueprint teal
+    val AccentSky = Color(0xFF10B981) // blueprint teal
     /** Accent gradient (indigo → sky), horizontal. */
     val AccentGradient: Brush = Brush.horizontalGradient(
         listOf(AccentIndigo, AccentSky)
