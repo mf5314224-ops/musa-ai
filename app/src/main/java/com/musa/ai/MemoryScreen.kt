@@ -287,7 +287,7 @@ fun MemoryScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
-                    onClick = { onSearchMemory(searchDraft) },
+                    onClick = { onSearchMemory(ArabicNormalize.norm(searchDraft)) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("بحث")
