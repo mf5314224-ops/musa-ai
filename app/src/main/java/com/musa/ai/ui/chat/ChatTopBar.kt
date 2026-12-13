@@ -24,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.musa.ai.CollapsingTitle
 import com.musa.ai.ui.components.MusaIconButton
+import com.musa.ai.ui.components.MusaTestTags
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.testTag
 
 /**
  * Musa Conversational UI — top bar (Phase 1 skeleton).
@@ -57,7 +60,8 @@ fun ChatTopBar(
                 CollapsingTitle(title = "موسى", collapseFraction = collapse)
                 TextButton(
                     onClick = onOpenModelPicker,
-                    contentPadding = PaddingValues(0.dp)
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(MusaTestTags.MODEL_PICKER),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -79,6 +83,7 @@ fun ChatTopBar(
             MusaIconButton(
                 icon = Icons.Filled.Menu,
                 contentDescription = "القائمة",
+                testTag = MusaTestTags.CHAT_MENU,
                 onClick = onOpenDrawer
             )
         },
@@ -86,6 +91,7 @@ fun ChatTopBar(
             MusaIconButton(
                 icon = Icons.Filled.Add,
                 contentDescription = "محادثة جديدة",
+                testTag = MusaTestTags.CHAT_NEW,
                 onClick = onNewChat
             )
         },

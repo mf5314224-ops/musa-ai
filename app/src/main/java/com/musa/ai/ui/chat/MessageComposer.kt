@@ -32,6 +32,7 @@ import com.musa.ai.AnimatedSendStopButton
 import com.musa.ai.GrowMenu
 import com.musa.ai.GrowMenuItem
 import com.musa.ai.ui.components.MusaIconButton
+import com.musa.ai.ui.components.MusaTestTags
 
 /**
  * Musa Conversational UI — message composer (Phase 1 skeleton, most
@@ -102,6 +103,7 @@ fun MessageComposer(
             MusaIconButton(
                 icon = Icons.Filled.Add,
                 contentDescription = "أدوات",
+                testTag = MusaTestTags.COMPOSER_TOOLS,
                 onClick = { showTools = !showTools }
             )
             OutlinedTextField(
@@ -126,6 +128,7 @@ fun MessageComposer(
             MusaIconButton(
                 icon = Icons.Filled.Mic,
                 contentDescription = "المحادثة الصوتية",
+                testTag = MusaTestTags.COMPOSER_MIC,
                 onClick = onOpenVoice
             )
             Spacer(modifier = Modifier.width(4.dp))
