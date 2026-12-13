@@ -1,5 +1,8 @@
 package com.musa.ai.voice
 
+import com.musa.ai.ui.components.BlueprintGlassCard
+import com.musa.ai.ui.components.BlueprintGlowOrb
+
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
@@ -26,8 +29,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -166,30 +167,26 @@ fun VoiceScreen(
 
         if (apiKey.isBlank()) {
             // No key: say so plainly and point to Settings.
-            Card(
-                modifier = Modifier
+            BlueprintGlassCard(modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "المحادثة الصوتية تحتاج مفتاح Gemini.",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "أضف مفتاح Gemini من الإعدادات (خيار السحابة)، ثم ارجع هنا.",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                        Text("فتح الإعدادات")
-                    }
+                    .padding(16.dp)) {
+                Text(
+                    text = "المحادثة الصوتية تحتاج مفتاح Gemini.",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "أضف مفتاح Gemini من الإعدادات (خيار السحابة)، ثم ارجع هنا.",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("فتح الإعدادات")
                 }
+            
             }
             return@Column
         }
@@ -198,6 +195,7 @@ fun VoiceScreen(
 
         // Mic button.
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            BlueprintGlowOrb()
             IconButton(
                 onClick = { toggleMic() },
                 modifier = Modifier
@@ -231,31 +229,27 @@ fun VoiceScreen(
         )
 
         // Latency readout.
-        Card(
-            modifier = Modifier
+        BlueprintGlassCard(modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = "زمن أول صوت: " +
-                        (voiceState.firstAudioLatencyMs?.let { "$it مللي ثانية" } ?: "—"),
-                    fontSize = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "المتوسط المتحرك: " +
-                        (voiceState.avgFirstAudioLatencyMs?.let { "$it مللي ثانية" } ?: "—"),
-                    fontSize = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "من أول مقطع صوتي يُرسل حتى أول مقطع صوتي يصل من Gemini Live.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+                .padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                text = "زمن أول صوت: " +
+                    (voiceState.firstAudioLatencyMs?.let { "$it مللي ثانية" } ?: "—"),
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "المتوسط المتحرك: " +
+                    (voiceState.avgFirstAudioLatencyMs?.let { "$it مللي ثانية" } ?: "—"),
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "من أول مقطع صوتي يُرسل حتى أول مقطع صوتي يصل من Gemini Live.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        
         }
 
         if (voiceState.error != null) {
@@ -268,33 +262,29 @@ fun VoiceScreen(
         }
 
         pendingOrder?.let { order ->
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("أمر صوتي للوكلاء؟", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("إلى: " + order.target + if (order.council) " (مجلس)" else "",
-                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(order.text, fontSize = 15.sp)
-                    if (order.sensitive) Text("أمر حساس — تأكد قبل الإرسال.",
-                        fontSize = 13.sp, color = Color(0xFFB91C1C))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                val ok = AgentOrderChannel.writeOrder(
-                                    order.target, order.council, order.text, source = "voice")
-                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                    orderNotice = if (ok) "تم إرسال الأمر الصوتي للوكلاء."
-                                        else "تعذر إرسال الأمر."
-                                    pendingOrder = null
-                                }
+            BlueprintGlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("أمر صوتي للوكلاء؟", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("إلى: " + order.target + if (order.council) " (مجلس)" else "",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(order.text, fontSize = 15.sp)
+                if (order.sensitive) Text("أمر حساس — تأكد قبل الإرسال.",
+                    fontSize = 13.sp, color = Color(0xFFB91C1C))
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            val ok = AgentOrderChannel.writeOrder(
+                                order.target, order.council, order.text, source = "voice")
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                orderNotice = if (ok) "تم إرسال الأمر الصوتي للوكلاء."
+                                    else "تعذر إرسال الأمر."
+                                pendingOrder = null
                             }
-                        }) { Text("إرسال للوكلاء") }
-                        OutlinedButton(onClick = { pendingOrder = null }) { Text("إلغاء") }
-                    }
+                        }
+                    }) { Text("إرسال للوكلاء") }
+                    OutlinedButton(onClick = { pendingOrder = null }) { Text("إلغاء") }
                 }
+            
             }
         }
         if (orderNotice.isNotBlank()) {
