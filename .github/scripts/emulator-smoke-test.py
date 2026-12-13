@@ -607,31 +607,55 @@ def main():
     time.sleep(8)
     screencap(args.out_dir, "01-launched.png")
 
-    # Onboarding tap-through (language/welcome screens added after
-    # this script): tap Next/التالي/ابدأ until the model screen shows.
-    root = dump_ui()
-    for _ in range(20):
-        if find_node(root, "Qwen3", "تحميل", "النموذج") is not None:
+    # Onboarding/model screen: DownloadScreen IS the first-run screen
+    # (welcome + cloud card + model cards in one scroll). Exact markers
+    # only -- substring "ابدأ"/"تحميل" also match intro/cloud text, and
+    # tapping those navigates to Settings (suspected CI292 miss).
+    # Poll for slow emulator launch; never blind-tap.
+    MODEL_MARKERS = ("أهلاً بيك في موسى AI", "استخدم نموذجاً على هاتفك",
+                     "Qwen3.5 4B", "download-qwen3.5-4b")
+    def exact_node(root, text):
+        if root is None:
+            return None
+        for node in root.iter("node"):
+            if (node.get("text") or "").strip() == text or \
+               (node.get("content-desc") or "").strip() == text:
+                return node
+        return None
+    root = None
+    for attempt in range(24):
+        try:
+            root = dump_ui()
+        except Exception as exc:
+            log(f"onboarding dump failed ({exc}); retrying")
+            time.sleep(5)
+            continue
+        if any(find_node(root, m) is not None for m in MODEL_MARKERS):
             break
-        wait_btn = find_node(root, "Wait")
+        wait_btn = exact_node(root, "Wait")
         if wait_btn is not None:
+            log("ANR dialog; tapping Wait")
             tap_node(wait_btn)
             time.sleep(10)
-            root = dump_ui()
             continue
-        nxt = find_node(root, "Next", "التالي", "ابدأ", "Get started", "العربية", "English", "Continue", "متابعة")
-        if nxt is None:
-            texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
-            log(f"onboarding visible texts: {texts[:20]}")
-            adb("shell", "input", "tap", "540", "2200", timeout=30)
-            time.sleep(3)
-            root = dump_ui()
-            continue
-        tap_node(nxt)
-        time.sleep(3)
-        root = dump_ui()
-    if find_node(root, "Qwen3", "تحميل", "النموذج") is None:
-        fail("model screen did not appear after onboarding tap-through")
+        if attempt == 11:
+            log("model screen not seen in ~60s; relaunching once")
+            adb("shell", "monkey", "-p", PKG, "-c",
+                "android.intent.category.LAUNCHER", "1", timeout=60)
+        texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
+        log(f"waiting for model screen ({attempt+1}/24); texts: {texts[:15]}")
+        time.sleep(5)
+    if root is None or not any(find_node(root, m) is not None for m in MODEL_MARKERS):
+        screencap(args.out_dir, "01-onboarding-fail.png")
+        try:
+            if root is not None:
+                ET.ElementTree(root).write(os.path.join(
+                    args.out_dir, "01-onboarding-fail.xml"))
+        except Exception as exc:
+            log(f"onboarding xml dump failed: {exc}")
+        texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
+        fail("model screen did not appear after onboarding wait; "
+             f"visible texts: {texts[:20]}; see 01-onboarding-fail.png")
     log("model screen visible")
 
     # Scroll until the default model's exact تحميل button is ON
