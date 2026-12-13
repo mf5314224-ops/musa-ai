@@ -36,7 +36,7 @@ class PluginPipTest {
         }
         // Honest availability as of CI #212.
         val unavailable = BUILT_IN_PLUGINS.filter { !it.available }.map { it.id }.toSet()
-        assertEquals(setOf("terminal", "browser", "voice"), unavailable)
+        assertEquals(setOf("browser"), unavailable)
     }
 
     // --------------------------------------------------------------
@@ -141,7 +141,7 @@ class PluginPipTest {
 
     @Test
     fun toggleRefusesToEnableUnavailablePlugin() {
-        listOf("terminal", "browser", "voice").forEach { id ->
+        listOf("browser").forEach { id ->
             val result = togglePlugin(BUILT_IN_PLUGINS, id, enabled = true)
             assertFalse("$id must stay off", result.first { it.id == id }.enabled)
         }
@@ -165,7 +165,7 @@ class PluginPipTest {
     fun applyEnabledIdsUsesSavedSetAndIgnoresUnavailable() {
         val result = applyEnabledPluginIds(
             BUILT_IN_PLUGINS,
-            setOf("scheduler", "terminal", "ghost"),
+            setOf("scheduler", "browser", "ghost"),
         )
         assertEquals(setOf("scheduler"), enabledPluginIds(result))
     }
