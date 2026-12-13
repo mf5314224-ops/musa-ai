@@ -280,8 +280,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             thinkingEnabled = prefs.getBoolean("thinking", false),
             cloudEnabled = prefs.getBoolean("cloud_enabled", false),
             geminiKey = SecureKeyStore.read(application, "gemini_key"),
-            openRouterKey = prefs.getString("openrouter_key", "") ?: "",
-            groqKey = prefs.getString("groq_key", "") ?: "",
+            openRouterKey = SecureKeyStore.read(application, "openrouter_key"),
+            groqKey = SecureKeyStore.read(application, "groq_key"),
             // C-033 — a stored id outside the registry (e.g. the
             // voice-only Live model, or a typo) falls back to the default.
             selectedCloudModelId = prefs.getString("selected_cloud_model", CloudModels.DEFAULT_ID)
@@ -655,9 +655,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) markEnteredChat()
     }
 
-    /** Store a provider key (OpenRouter/Groq). Keys live only in private prefs. */
+    /** Store a provider key encrypted in AndroidKeyStore (never plaintext prefs). */
     fun setProviderKey(provider: CloudProvider, key: String) {
-        prefs.edit().putString(provider.keyPref, key).apply()
+        SecureKeyStore.write(getApplication<Application>(), provider.keyPref, key)
         _ui.update {
             when (provider) {
                 CloudProvider.GEMINI -> it.copy(geminiKey = key)

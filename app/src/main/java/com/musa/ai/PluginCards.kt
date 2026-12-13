@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -494,16 +495,25 @@ private fun PluginTagChip(label: String) {
 private fun McpLiveCall() {
     var endpoint by remember { mutableStateOf("") }
     var tool by remember { mutableStateOf("list_directory") }
+    var argsJson by remember { mutableStateOf("{}") }
+    var approved by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     Column {
         OutlinedTextField(endpoint, { endpoint = it }, label = { Text("رابط MCP (HTTPS)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(tool, { tool = it }, label = { Text("أداة MCP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(argsJson, { argsJson = it }, label = { Text("وسائط MCP (JSON)") }, modifier = Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = approved, onCheckedChange = { approved = it })
+            Text("أوافق على تنفيذ أداة كتابة MCP هذه مرة واحدة")
+        }
         TextButton(onClick = {
             scope.launch {
                 result = "جارٍ الاتصال…"
-                result = McpHttpClient(endpoint.trim()).call(tool.trim(), JSONObject(), approved = false)
+                val args = McpArgs.parse(argsJson).getOrElse { result = "وسائط MCP غير صالحة: " + it.message; return@launch }
+                result = McpHttpClient(endpoint.trim()).call(tool.trim(), args, approved = approved)
                     .fold({ it.take(500) }, { "فشل MCP: " + (it.message ?: "غير معروف") })
+                approved = false
             }
         }) { Text("اتصال MCP حي") }
         if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)

@@ -134,7 +134,7 @@ object SecureKeyStore {
     }.getOrNull()
 
     /** Keys that must never sit in plaintext prefs. */
-    val SECRET_KEYS = listOf("gemini_key", "hf_token")
+    val SECRET_KEYS = listOf("gemini_key", "hf_token", "openrouter_key", "groq_key")
     /** Pure migration plan: which plaintext keys move to `<key>_enc`. Testable. */
     fun migrationPlan(present: Set<String>): List<Pair<String, String>> =
         SECRET_KEYS.filter { it in present }.map { it to "${it}_enc" }
