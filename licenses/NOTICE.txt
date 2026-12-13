@@ -1,0 +1,20 @@
+Third-party components bundled for the in-app Linux runtime.
+Fetched at build time by scripts/fetch-proot.sh (pinned versions +
+SHA-256 verified); not modified.
+
+PRoot 5.1.107.105 — GPL-2.0 (see GPL-2.0.txt)
+  Source: https://github.com/termux/proot (tag v5.1.107.105)
+  Binary package: termux-main proot 5.1.107.105 aarch64
+  SHA-256: da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439
+
+libtalloc 2.5.0 — GPL-3.0 / LGPL-3.0-or-later (see GPL-3.0.txt, LGPL-3.0.txt)
+  Source: https://www.samba.org/ftp/talloc/talloc-2.5.0.tar.gz
+  SHA-256: 556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
+
+libandroid-shmem 0.7 — BSD 3-Clause (see BSD-3-Clause-libandroid-shmem.txt)
+  Source: https://github.com/termux/libandroid-shmem (tag v0.7)
+  SHA-256: 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
+
+Ubuntu Base 24.04.4 arm64 rootfs is downloaded unmodified at install
+time from the pinned URL in LinuxDownloader.kt and SHA-256 verified;
+it is not bundled in the APK and is not an official Ubuntu product.
