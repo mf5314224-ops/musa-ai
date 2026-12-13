@@ -118,13 +118,6 @@ fun ChatDrawer(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 } else {
-                    NavigationDrawerItem(
-                        label = { Text("مساحات موسى") },
-                        selected = false,
-                        onClick = { /* no backend yet — see KDoc */ },
-                        icon = { Icon(Icons.Filled.GridView, contentDescription = null) },
-                        badge = { Text("قريباً", style = MaterialTheme.typography.labelSmall) }
-                    )
                     NavigationDrawerItem(label = { Text("الذاكرة") }, selected = false, onClick = { onClose(); onOpenMemory() }, icon = { Icon(Icons.Filled.Memory, contentDescription = null) })
                     NavigationDrawerItem(label = { Text("لوحة الإثبات والأداء") }, selected = false, onClick = { onClose(); onOpenDashboard() }, icon = { Icon(Icons.Filled.Assessment, contentDescription = null) })
                     NavigationDrawerItem(label = { Text("الوكلاء الحاضنة") }, selected = false, onClick = { onClose(); onOpenAgents() }, icon = { Icon(Icons.Filled.SmartToy, contentDescription = null) })
