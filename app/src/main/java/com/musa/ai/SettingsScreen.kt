@@ -1,5 +1,7 @@
 package com.musa.ai
 
+import com.musa.ai.ui.components.BlueprintGlassCard
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -16,8 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
@@ -138,113 +138,109 @@ fun SettingsScreen(
                 val selected = state.selectedModel.id == model.id
                 val isDownloading = state.downloadingModelId == model.id
                 val resumedBytes = state.resumedBytes[model.id] ?: 0L
-                Card(
-                    modifier = Modifier
+                BlueprintGlassCard(modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(
-                                    selected = selected,
-                                    onClick = { if (downloaded) onSelectModel(model) },
-                                    role = Role.RadioButton
-                                ),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
+                        .padding(vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
                                 selected = selected,
-                                onClick = { if (downloaded) onSelectModel(model) }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = model.displayName,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${model.sizeLabel} (تقريبي) • ${model.speedNote}",
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = if (downloaded) "محمّل على الجهاز ✓"
-                                    else "غير محمّل",
-                                    fontSize = 13.sp,
-                                    color = if (downloaded) MusaOnDeviceGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            if (!downloaded) {
-                                Button(
-                                    onClick = { onDownloadModel(model) },
-                                    enabled = !isDownloading
-                                ) {
-                                    Text(if (isDownloading) "جارٍ التحميل…" else if (resumedBytes > 0) "استكمال التحميل" else "تحميل")
-                                }
-                            } else if (!selected) {
-                                OutlinedButton(onClick = { onDeleteModel(model) }) {
-                                    Text("حذف")
-                                }
-                            }
-                            if (isDownloading) {
-                                Spacer(modifier = Modifier.width(12.dp))
-                                CircularProgressIndicator()
-                            }
-                        }
-                        if (!downloaded && resumedBytes > 0 && !isDownloading) {
+                                onClick = { if (downloaded) onSelectModel(model) },
+                                role = Role.RadioButton
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = { if (downloaded) onSelectModel(model) }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "تم الاحتفاظ بـ ${resumedBytes / 1024 / 1024} ميجا من أصل ${model.sizeLabel} تقريباً — سيتم تحميل الجزء المتبقي فقط.",
+                                text = model.displayName,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${model.sizeLabel} (تقريبي) • ${model.speedNote}",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                        if (isDownloading && state.downloadState is DownloadState.Downloading) {
-                            val ds = state.downloadState
-                            val progress = if (ds.totalBytes > 0) {
-                                ds.downloadedBytes.toFloat() / ds.totalBytes.toFloat()
-                            } else 0f
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "${ds.downloadedBytes / 1024 / 1024} / ${ds.totalBytes / 1024 / 1024} ميجا",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                // C-047 — cancel is a pause, not a delete:
-                                // the .part is kept for resume. Labelled
-                                // "إيقاف مؤقت" so it is never confused
-                                // with حذف (which removes everything).
-                                TextButton(onClick = onCancelDownload) {
-                                    Text("إيقاف مؤقت")
-                                }
-                            }
-                        }
-                        // C-047 — the Cancelled state is shown until the
-                        // user resumes. Bound with as? so no smart-cast
-                        // assumptions are needed on state.downloadState.
-                        val cancelled = state.downloadState as? DownloadState.Cancelled
-                        if (cancelled != null && cancelled.modelId == model.id && !isDownloading) {
                             Text(
-                                text = "تم إيقاف التحميل مؤقتاً — تم الاحتفاظ بـ ${cancelled.downloadedBytes / 1024 / 1024} / ${cancelled.totalBytes / 1024 / 1024} ميجا. اضغط «استكمال التحميل» للمتابعة.",
+                                text = if (downloaded) "محمّل على الجهاز ✓"
+                                else "غير محمّل",
                                 fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (downloaded) MusaOnDeviceGreen else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        if (!downloaded) {
+                            Button(
+                                onClick = { onDownloadModel(model) },
+                                enabled = !isDownloading
+                            ) {
+                                Text(if (isDownloading) "جارٍ التحميل…" else if (resumedBytes > 0) "استكمال التحميل" else "تحميل")
+                            }
+                        } else if (!selected) {
+                            OutlinedButton(onClick = { onDeleteModel(model) }) {
+                                Text("حذف")
+                            }
+                        }
+                        if (isDownloading) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            CircularProgressIndicator()
+                        }
+                    }
+                    if (!downloaded && resumedBytes > 0 && !isDownloading) {
+                        Text(
+                            text = "تم الاحتفاظ بـ ${resumedBytes / 1024 / 1024} ميجا من أصل ${model.sizeLabel} تقريباً — سيتم تحميل الجزء المتبقي فقط.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (isDownloading && state.downloadState is DownloadState.Downloading) {
+                        val ds = state.downloadState
+                        val progress = if (ds.totalBytes > 0) {
+                            ds.downloadedBytes.toFloat() / ds.totalBytes.toFloat()
+                        } else 0f
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "${ds.downloadedBytes / 1024 / 1024} / ${ds.totalBytes / 1024 / 1024} ميجا",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            // C-047 — cancel is a pause, not a delete:
+                            // the .part is kept for resume. Labelled
+                            // "إيقاف مؤقت" so it is never confused
+                            // with حذف (which removes everything).
+                            TextButton(onClick = onCancelDownload) {
+                                Text("إيقاف مؤقت")
+                            }
+                        }
+                    }
+                    // C-047 — the Cancelled state is shown until the
+                    // user resumes. Bound with as? so no smart-cast
+                    // assumptions are needed on state.downloadState.
+                    val cancelled = state.downloadState as? DownloadState.Cancelled
+                    if (cancelled != null && cancelled.modelId == model.id && !isDownloading) {
+                        Text(
+                            text = "تم إيقاف التحميل مؤقتاً — تم الاحتفاظ بـ ${cancelled.downloadedBytes / 1024 / 1024} / ${cancelled.totalBytes / 1024 / 1024} ميجا. اضغط «استكمال التحميل» للمتابعة.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                
                 }
             }
             if (state.downloadState is DownloadState.Error) {

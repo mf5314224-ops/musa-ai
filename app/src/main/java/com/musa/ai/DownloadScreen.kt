@@ -1,6 +1,10 @@
 package com.musa.ai
 
+import com.musa.ai.ui.components.BlueprintGlassCard
+import com.musa.ai.ui.components.BlueprintGlowOrb
+
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,8 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,11 @@ fun DownloadScreen(
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
     ) {
+        // Blueprint onboarding: glow orb hero.
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            BlueprintGlowOrb()
+        }
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = "أهلاً بيك في موسى AI",
             fontSize = 24.sp,
@@ -140,32 +147,27 @@ fun DownloadScreen(
  */
 @Composable
 private fun CloudChoiceCard(onOpenSettings: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "ابدأ المحادثة بدون تحميل — الأسرع للبدء",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "استخدم Gemini السحابي بمفتاح API. يحتاج اتصال بالإنترنت، وقد يستهلك بيانات حسب الاستخدام. قد تتوفر حدود استخدام مجانية، وقد تختلف حسب الخدمة وإعدادات حسابك.",
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = onOpenSettings,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("تفعيل Gemini والبدء")
-            }
+    BlueprintGlassCard(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "ابدأ المحادثة بدون تحميل — الأسرع للبدء",
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "استخدم Gemini السحابي بمفتاح API. يحتاج اتصال بالإنترنت، وقد يستهلك بيانات حسب الاستخدام. قد تتوفر حدود استخدام مجانية، وقد تختلف حسب الخدمة وإعدادات حسابك.",
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Button(
+            onClick = onOpenSettings,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("تفعيل Gemini والبدء")
         }
+    
     }
 }
 
@@ -179,99 +181,94 @@ fun ModelCard(
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
+    BlueprintGlassCard(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = model.displayName,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${model.sizeLabel} (تقريبي) • ${model.speedNote}",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (downloaded) {
                     Text(
-                        text = model.displayName,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${model.sizeLabel} (تقريبي) • ${model.speedNote}",
+                        text = "محمّل على الجهاز ✓",
                         fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MusaOnDeviceGreen
                     )
-                    if (downloaded) {
-                        Text(
-                            text = "محمّل على الجهاز ✓",
-                            fontSize = 13.sp,
-                            color = MusaOnDeviceGreen
-                        )
-                    }
-                }
-                if (isDownloading) {
-                    CircularProgressIndicator()
-                } else if (!downloaded) {
-                    Button(onClick = onDownload, modifier = Modifier.semantics { contentDescription = "download-" + model.id }) {
-                        // Resume shows what it is: the kept part is not
-                        // downloaded again, only the remainder.
-                        Text(if (resumedBytes > 0) "استكمال التحميل" else "تحميل")
-                    }
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(text = model.description, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-            if (model.requiresToken) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "يحتاج توكن Hugging Face مجاني (اقبل رخصة Gemma أولاً). ضع التوكن من الإعدادات.",
-                    fontSize = 13.sp,
-                    color = Color(0xFF92400E)
-                )
-            }
-            if (!downloaded && resumedBytes > 0 && !isDownloading) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "تم الاحتفاظ بـ ${resumedBytes / 1024 / 1024} ميجا من أصل ${model.sizeLabel} تقريباً — سيتم تحميل الجزء المتبقي فقط.",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (isDownloading && downloadState is DownloadState.Downloading) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val progress = if (downloadState.totalBytes > 0) {
-                    downloadState.downloadedBytes.toFloat() / downloadState.totalBytes.toFloat()
-                } else 0f
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "${downloadState.downloadedBytes / 1024 / 1024} / ${downloadState.totalBytes / 1024 / 1024} ميجا",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    // Cancel keeps the .part (pause-like): the user can
-                    // resume later. It is NOT delete (delete lives in
-                    // Settings and removes file + .part + verified size).
-                    // Labelled "إيقاف مؤقت", not "إلغاء": cancelling
-                    // keeps the kept part; only حذف removes anything.
-                    TextButton(onClick = onCancelDownload) {
-                        Text("إيقاف مؤقت")
-                    }
+            if (isDownloading) {
+                CircularProgressIndicator()
+            } else if (!downloaded) {
+                Button(onClick = onDownload, modifier = Modifier.semantics { contentDescription = "download-" + model.id }) {
+                    // Resume shows what it is: the kept part is not
+                    // downloaded again, only the remainder.
+                    Text(if (resumedBytes > 0) "استكمال التحميل" else "تحميل")
                 }
-            }
-            if (downloadState is DownloadState.Cancelled && !isDownloading) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "تم إيقاف التحميل مؤقتاً — تم الاحتفاظ بـ ${downloadState.downloadedBytes / 1024 / 1024} / ${downloadState.totalBytes / 1024 / 1024} ميجا. اضغط «استكمال التحميل» للمتابعة.",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(text = model.description, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+        if (model.requiresToken) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "يحتاج توكن Hugging Face مجاني (اقبل رخصة Gemma أولاً). ضع التوكن من الإعدادات.",
+                fontSize = 13.sp,
+                color = Color(0xFF92400E)
+            )
+        }
+        if (!downloaded && resumedBytes > 0 && !isDownloading) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "تم الاحتفاظ بـ ${resumedBytes / 1024 / 1024} ميجا من أصل ${model.sizeLabel} تقريباً — سيتم تحميل الجزء المتبقي فقط.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (isDownloading && downloadState is DownloadState.Downloading) {
+            Spacer(modifier = Modifier.height(10.dp))
+            val progress = if (downloadState.totalBytes > 0) {
+                downloadState.downloadedBytes.toFloat() / downloadState.totalBytes.toFloat()
+            } else 0f
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "${downloadState.downloadedBytes / 1024 / 1024} / ${downloadState.totalBytes / 1024 / 1024} ميجا",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                // Cancel keeps the .part (pause-like): the user can
+                // resume later. It is NOT delete (delete lives in
+                // Settings and removes file + .part + verified size).
+                // Labelled "إيقاف مؤقت", not "إلغاء": cancelling
+                // keeps the kept part; only حذف removes anything.
+                TextButton(onClick = onCancelDownload) {
+                    Text("إيقاف مؤقت")
+                }
+            }
+        }
+        if (downloadState is DownloadState.Cancelled && !isDownloading) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "تم إيقاف التحميل مؤقتاً — تم الاحتفاظ بـ ${downloadState.downloadedBytes / 1024 / 1024} / ${downloadState.totalBytes / 1024 / 1024} ميجا. اضغط «استكمال التحميل» للمتابعة.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    
     }
 }

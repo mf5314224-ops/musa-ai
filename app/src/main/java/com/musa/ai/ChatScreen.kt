@@ -1,5 +1,9 @@
 package com.musa.ai
 
+import androidx.compose.foundation.BorderStroke
+import com.musa.ai.ui.components.BlueprintGlassCard
+import com.musa.ai.ui.components.BlueprintGlowOrb
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -138,12 +142,18 @@ fun ChatScreen(
             if (state.messages.isEmpty()) {
                 item {
                     Spacer(modifier = Modifier.height(24.dp))
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        BlueprintGlowOrb()
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    BlueprintGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "أهلاً! أنا موسى، مساعدك الذكي — أعمل على هاتفك نفسه، بدون إنترنت.\n\nاسألني أي سؤال، أو جرّب: «احسب 15% من 850» أو «الساعة كام دلوقتي؟»",
                         fontSize = 16.sp,
                         color = MusaPrimary,
                         modifier = Modifier.padding(16.dp)
                     )
+                    }
                 }
             }
             items(state.messages) { message ->
@@ -217,7 +227,8 @@ fun MessageBubble(
         horizontalArrangement = if (isUser) Arrangement.Start else Arrangement.End
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.28f)),
             color = if (isUser) MusaUserBubble else MusaModelBubble,
             shadowElevation = 1.dp,
             modifier = Modifier.fillMaxWidth(0.85f)
