@@ -853,6 +853,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val prompt = state.input.trim()
         // Phase 3.0 — do not interleave a chat send with a running benchmark.
         if (prompt.isEmpty() || state.benchmarkRunning) return
+        val guard = ModelGuard.check(state.cloudEnabled, state.geminiKey.isNotBlank() || state.openRouterKey.isNotBlank() || state.groqKey.isNotBlank(), state.downloadedIds, state.selectedModel.id)
+        if (guard != null && !state.isGenerating) { _ui.update { it.copy(engineError = guard) }; return }
         if (state.isGenerating) { // queue instead of dropping (dsh-go idea)
             _ui.update { it.copy(input = "", queuedMessages = it.queuedMessages + QueuedMessage(nextId++, prompt)) }
             return
