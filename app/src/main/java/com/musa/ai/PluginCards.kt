@@ -80,8 +80,8 @@ data class MusaPlugin(
 /**
  * Built-in catalog. Availability reflects the app as of CI #212:
  * memory/share/files exist; phone control exists via the accessibility
- * bridge (opt-in, asks every time); terminal (in-app Linux), in-app
- * browser and voice are not built yet, so they are marked unavailable.
+ * bridge (opt-in, asks every time); in-app browser is not built yet, so it is marked unavailable;
+ * terminal (in-app Linux) and voice exist with stated prerequisites.
  */
 val BUILT_IN_PLUGINS: List<MusaPlugin> = listOf(
     MusaPlugin(
@@ -91,8 +91,8 @@ val BUILT_IN_PLUGINS: List<MusaPlugin> = listOf(
         category = PluginCategory.SYSTEM,
         approvalTier = PluginApprovalTier.ASK_EVERY_TIME,
         enabled = false,
-        available = false,
-        availabilityNoteAr = "غير متاح بعد — لينكس داخل التطبيق قيد التطوير.",
+        available = true,
+        availabilityNoteAr = "متاح بعد تثبيت لينكس من شاشته داخل التطبيق.",
     ),
     MusaPlugin(
         id = "files",
@@ -161,8 +161,8 @@ val BUILT_IN_PLUGINS: List<MusaPlugin> = listOf(
         category = PluginCategory.COMMUNICATION,
         approvalTier = PluginApprovalTier.ASK_ONCE,
         enabled = false,
-        available = false,
-        availabilityNoteAr = "غير متاح بعد — الإدخال والإخراج الصوتي قيد التطوير.",
+        available = true,
+        availabilityNoteAr = "متاح — يحتاج إذن الميكروفون ومفتاح Gemini في الإعدادات.",
     ),
 )
 

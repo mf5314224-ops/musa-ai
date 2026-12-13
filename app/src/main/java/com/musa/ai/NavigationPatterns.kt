@@ -165,7 +165,7 @@ fun HoldShortcutBox(
     val clipboard = LocalClipboardManager.current
     Box(
         modifier = modifier.combinedClickable(
-            onClick = {},
+            onClick = { if (text.isNotBlank()) expanded = true },
             onLongClick = { if (text.isNotBlank()) expanded = true }
         )
     ) {
