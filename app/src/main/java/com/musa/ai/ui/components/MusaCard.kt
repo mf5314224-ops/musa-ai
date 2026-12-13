@@ -29,7 +29,7 @@ fun MusaCard(
     border: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(24.dp) // blueprint glass card
     val colors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surface
     )
@@ -43,7 +43,7 @@ fun MusaCard(
             elevation = elevation,
             border = border
         ) {
-            Column(modifier = Modifier.padding(12.dp)) { content() }
+            Column(modifier = Modifier.padding(16.dp)) { content() }
         }
     } else {
         Card(
@@ -53,7 +53,7 @@ fun MusaCard(
             elevation = elevation,
             border = border
         ) {
-            Column(modifier = Modifier.padding(12.dp)) { content() }
+            Column(modifier = Modifier.padding(16.dp)) { content() }
         }
     }
 }
