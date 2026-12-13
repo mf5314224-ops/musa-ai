@@ -1,6 +1,8 @@
 package com.musa.ai.ui.components
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,11 +30,13 @@ fun MusaIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    testTag: String? = null,
     tint: Color = LocalContentColor.current
 ) {
     IconButton(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         enabled = enabled
     ) {
         Icon(icon, contentDescription = contentDescription, tint = tint)
@@ -48,12 +52,14 @@ fun MusaFilledIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    testTag: String? = null,
     containerColor: Color = MusaColors.MusaBlue,
     contentColor: Color = Color.White
 ) {
     FilledIconButton(
         onClick = onClick,
-        modifier = modifier.size(48.dp),
+        modifier = modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         enabled = enabled,
         colors = IconButtonDefaults.filledIconButtonColors(
             containerColor = containerColor,

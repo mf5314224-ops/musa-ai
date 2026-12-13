@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +24,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.musa.ai.ui.theme.MusaColors
 
@@ -44,7 +47,9 @@ fun BlueprintGlassCard(modifier: Modifier = Modifier, content: @Composable Colum
     val shape = RoundedCornerShape(14.dp)
     CompositionLocalProvider(LocalContentColor provides MusaColors.TextPrimaryDark) {
         Column(
-            modifier.clip(shape)
+            modifier.heightIn(min = 48.dp)
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+                .clip(shape)
                 .background(Brush.verticalGradient(listOf(Color(0xF20D1826), Color(0xF2070E18))))
                 .border(1.dp, MusaColors.GlassBorder, shape)
                 .padding(12.dp),
@@ -58,6 +63,7 @@ fun BlueprintGradientButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    testTag: String? = null,
     content: @Composable RowScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
@@ -68,7 +74,7 @@ fun BlueprintGradientButton(
                     if (enabled) Brush.horizontalGradient(listOf(MusaColors.AccentIndigo, MusaColors.AccentSky))
                     else Brush.horizontalGradient(listOf(Color(0xFF1E293B), Color(0xFF1E293B)))
                 )
-                .clickable(enabled = enabled, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
