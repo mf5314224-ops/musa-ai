@@ -311,7 +311,7 @@ class TesseractOcrEngine(
                             val w = it.getUTF8Text(
                                 com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_WORD
                             )?.trim().orEmpty()
-                            val box = it.boundingBox(
+                            val box = it.getBoundingBox(
                                 com.googlecode.tesseract.android.TessBaseAPI.PageIteratorLevel.RIL_WORD
                             )
                             if (w.isNotEmpty() && box != null) {
