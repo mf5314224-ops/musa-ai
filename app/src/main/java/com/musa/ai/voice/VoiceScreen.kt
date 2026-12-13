@@ -1,6 +1,8 @@
 package com.musa.ai.voice
 
 import com.musa.ai.ui.components.BlueprintGlassCard
+import androidx.compose.ui.platform.testTag
+import com.musa.ai.ui.components.MusaTestTags
 import com.musa.ai.ui.components.BlueprintGradientButton
 import com.musa.ai.ui.components.blueprintGrid
 import com.musa.ai.ui.components.BlueprintGlowOrb
@@ -156,7 +158,7 @@ fun VoiceScreen(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag(MusaTestTags.VOICE_BACK)) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
             }
             Text(
@@ -201,6 +203,7 @@ fun VoiceScreen(
             IconButton(
                 onClick = { toggleMic() },
                 modifier = Modifier
+                    .testTag(MusaTestTags.VOICE_MIC)
                     .size(96.dp)
                     .clip(CircleShape)
                     .background(
