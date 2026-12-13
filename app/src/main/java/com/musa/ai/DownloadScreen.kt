@@ -208,7 +208,7 @@ fun ModelCard(
             if (isDownloading) {
                 CircularProgressIndicator()
             } else if (!downloaded) {
-                BlueprintGradientButton(onClick = onDownload, modifier = Modifier.semantics { contentDescription = "download-" + model.id }) {
+                BlueprintGradientButton(onClick = onDownload, testTag = com.musa.ai.ui.components.MusaTestTags.DOWNLOAD_MODEL_PREFIX + model.id, modifier = Modifier.semantics { contentDescription = "download-" + model.id }) {
                     // Resume shows what it is: the kept part is not
                     // downloaded again, only the remainder.
                     Text(if (resumedBytes > 0) "استكمال التحميل" else "تحميل")

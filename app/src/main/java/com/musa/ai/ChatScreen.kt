@@ -53,7 +53,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
+import com.musa.ai.ui.components.MusaTestTags
 
 @Composable
 fun ChatScreen(
@@ -114,20 +116,20 @@ fun ChatScreen(
                     )
             )
             Spacer(modifier = Modifier.width(12.dp))
-            TextButton(onClick = onOpenMemory) {
+            TextButton(onClick = onOpenMemory, modifier = Modifier.testTag(MusaTestTags.CHAT_MEMORY)) {
                 Text(text = "الذاكرة", fontSize = 12.sp, color = MusaAccent, maxLines = 1)
             }
             // Phase 3.0 — voice entry point + proof dashboard entry.
-            TextButton(onClick = onOpenDashboard) {
+            TextButton(onClick = onOpenDashboard, modifier = Modifier.testTag(MusaTestTags.CHAT_DASHBOARD)) {
                 Text(text = "لوحة الإثبات", fontSize = 12.sp, color = MusaAccent, maxLines = 1)
             }
-            IconButton(onClick = onOpenVoice) {
+            IconButton(onClick = onOpenVoice, modifier = Modifier.size(48.dp).testTag(MusaTestTags.CHAT_VOICE)) {
                 Icon(Icons.Filled.Mic, contentDescription = "المحادثة الصوتية")
             }
-            IconButton(onClick = onNewChat) {
+            IconButton(onClick = onNewChat, modifier = Modifier.size(48.dp).testTag(MusaTestTags.CHAT_NEW)) {
                 Icon(Icons.Filled.Add, contentDescription = "محادثة جديدة")
             }
-            IconButton(onClick = onOpenSettings) {
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp).testTag(MusaTestTags.CHAT_SETTINGS)) {
                 Icon(Icons.Filled.Settings, contentDescription = "الإعدادات")
             }
         }
@@ -202,6 +204,7 @@ fun ChatScreen(
                 onClick = onSend,
                 enabled = !state.isGenerating && state.input.isNotBlank(),
                 modifier = Modifier
+                    .testTag(MusaTestTags.CHAT_SEND)
                     .size(48.dp)
                     .clip(CircleShape)
                     .background(MusaAccent)

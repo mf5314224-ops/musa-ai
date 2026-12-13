@@ -1,6 +1,8 @@
 package com.musa.ai
 
 import com.musa.ai.ui.components.BlueprintGlassCard
+import androidx.compose.ui.platform.testTag
+import com.musa.ai.ui.components.MusaTestTags
 import com.musa.ai.ui.components.BlueprintGradientButton
 import com.musa.ai.ui.components.blueprintGrid
 
@@ -116,7 +118,7 @@ fun SettingsScreen(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag(MusaTestTags.SETTINGS_BACK)) {
                 Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع")
             }
             Text(

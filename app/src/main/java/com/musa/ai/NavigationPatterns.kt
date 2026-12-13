@@ -1,6 +1,7 @@
 package com.musa.ai
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.platform.testTag
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -92,7 +93,7 @@ fun FloatingPillNav(
                 if (isGenerating) {
                     Text("ينفّذ…", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary)
-                    FilledIconButton(onClick = onStop, modifier = Modifier.size(40.dp)) {
+                    FilledIconButton(onClick = onStop, modifier = Modifier.size(48.dp).testTag(com.musa.ai.ui.components.MusaTestTags.PILL_STOP)) {
                         Icon(Icons.Filled.Stop, contentDescription = "إيقاف فوري")
                     }
                 }
@@ -134,7 +135,7 @@ fun AnimatedSendStopButton(
     FilledIconButton(
         onClick = { if (isGenerating) onStop() else onSend() },
         enabled = isGenerating || canSend,
-        modifier = modifier.size(48.dp)
+        modifier = modifier.size(48.dp).testTag(com.musa.ai.ui.components.MusaTestTags.COMPOSER_SEND_STOP)
     ) {
         AnimatedContent(
             targetState = isGenerating,
