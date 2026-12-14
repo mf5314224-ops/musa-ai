@@ -48,6 +48,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Gemini H019: dedicated PiP activity, non-exported. -->
+        <activity
+            android:name=".MusaPipActivity"
+            android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
         <!-- Probe activity (diagnostic only): separate :probe process, adb-only. -->
         <activity
             android:name=".probe.ProbeActivity"
