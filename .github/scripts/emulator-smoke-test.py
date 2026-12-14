@@ -612,6 +612,18 @@ def main():
         fail("emulator never finished booting")
     get_screen_size()
 
+    # Emulator safe mode (Gemini hard batch 1), emulator ONLY — this
+    # script never runs on Mahmoud's phone, where animations stay ON.
+    # Zero animation scales + stay-on cut system_server load on TCG
+    # (the ANR source); the app extra flattens Liquid Glass surfaces.
+    # Gate unchanged: same exact markers, fail if absent.
+    for key in ("window_animation_scale", "transition_animation_scale",
+                "animator_duration_scale"):
+        adb("shell", "settings", "put", "global", key, "0", timeout=30)
+    adb("shell", "settings", "put", "global",
+        "stay_on_while_plugged_in", "3", timeout=30)
+    log("emulator safe mode: animation scales 0, stay-on, app extra on")
+
     log(f"installing {args.apk}...")
     install_apk(args.apk)
 
@@ -619,7 +631,8 @@ def main():
     # window after install (dexopt/package scan) before first launch,
     # and launch via am (deterministic, lighter than monkey).
     time.sleep(15)
-    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity", timeout=60)
+    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity",
+        "--ez", "musa_emulator_safe_mode", "true", timeout=60)
     time.sleep(8)
     screencap(args.out_dir, "01-launched.png")
 
@@ -675,7 +688,8 @@ def main():
             if not alive:
                 log("app process not alive; relaunching once via am")
                 adb("shell", "am", "start", "-W", "-n",
-                    f"{PKG}/.MainActivity", timeout=60)
+                    f"{PKG}/.MainActivity", "--ez",
+                    "musa_emulator_safe_mode", "true", timeout=60)
             else:
                 log(f"app alive (pid {alive}) but markers absent; not relaunching")
             relaunched = True
