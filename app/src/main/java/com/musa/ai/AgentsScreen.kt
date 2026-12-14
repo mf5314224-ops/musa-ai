@@ -469,6 +469,8 @@ fun AgentsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Text(notice, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
         }
+        // ---- MIKA + DSH-GO merged capabilities (clean-room cores) ----
+        MikaDshSection(orderText)
         Spacer(Modifier.height(16.dp))
 
         // ---- Pending approvals -----------------------------------------
