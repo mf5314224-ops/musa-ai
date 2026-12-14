@@ -16,8 +16,12 @@ android {
         applicationId = "com.musa.ai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.2.0"
+        // Gemini hard batch 1: bump so the safe-mode build installs
+        // OVER the 2.2.0/code-4 build on Mahmoud's phone (same
+        // persistent debug signing below — do not change it, or
+        // Android refuses the update and data/models are at risk).
+        versionCode = 5
+        versionName = "2.3.0"
 
         vectorDrawables {
             useSupportLibrary = true
