@@ -37,21 +37,23 @@ import androidx.compose.ui.unit.sp
  * Clean-room: no MIKA/DSH-GO code, name, logo or assets in the UI;
  * attribution lives in assets/licenses/MIKA-DSH-NOTICES.txt.
  * Every control below drives a real core in MikaDsh.kt — no dead buttons.
- * State is in-memory only until persistence/device proof lands; labels say so.
+ * State persists via MikaDshStore (SharedPreferences) across restarts.
+ * Channel approval is intentionally session-only (see MikaDshPersist).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MikaDshSection(orderText: String) {
     val context = LocalContext.current
-    var skill by remember { mutableStateOf(LearnedSkill("مهارة متعلمة", listOf("افتح التطبيق", "نفذ الخطوة"))) }
-    var scheduled by remember { mutableStateOf(ScheduledAgentTask("daily", "مهمة مجدولة", 60)) }
-    var hostName by remember { mutableStateOf("") }
-    var hostAddr by remember { mutableStateOf("") }
-    var surface by remember { mutableStateOf(UiSurface.NATIVE) }
-    var iconStyle by remember { mutableStateOf(IconStyle.GLASS) }
-    var capsule by remember { mutableStateOf(FloatingCapsule()) }
+    var state by remember { mutableStateOf(MikaDshStore.load(context)) }
+    fun update(next: MikaDshState) {
+        state = next
+        MikaDshStore.save(context, next)
+    }
+    val skill = state.skill()
+    val scheduled = state.scheduled()
+    val capsule = state.capsule()
+    // Session-only on purpose: never restored from storage.
     var channelApproved by remember { mutableStateOf(false) }
-    var channel by remember { mutableStateOf(MessageChannels.all.first()) }
     var notice by remember { mutableStateOf("") }
 
     Spacer(Modifier.height(16.dp))
@@ -77,7 +79,7 @@ fun MikaDshSection(orderText: String) {
                     if (skill.trusted()) "موثوقة" else "لسه بتتعلم (محتاجة 3 نجاحات)",
                 fontSize = 13.sp
             )
-            OutlinedButton(onClick = { skill = skill.record(true) }) {
+            OutlinedButton(onClick = { update(state.copy(skillSuccesses = skill.record(true).successes)) }) {
                 Text("سجل نجاح المهارة")
             }
             Spacer(Modifier.height(10.dp))
@@ -86,29 +88,34 @@ fun MikaDshSection(orderText: String) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                     checked = scheduled.enabled,
-                    onCheckedChange = { scheduled = scheduled.copy(enabled = it) }
+                    onCheckedChange = { update(state.copy(scheduledEnabled = it)) }
                 )
                 Text(
                     "${scheduled.title} كل ${scheduled.everyMinutes} دقيقة" +
-                        if (scheduled.due(0L, System.currentTimeMillis())) " — مستحقة دلوقتي" else "",
+                        if (scheduled.due(state.scheduledLastRunMs, System.currentTimeMillis())) " — مستحقة دلوقتي" else "",
                     fontSize = 13.sp
                 )
             }
+            OutlinedButton(onClick = {
+                update(state.copy(scheduledLastRunMs = System.currentTimeMillis()))
+            }) { Text("سجل تشغيل المهمة دلوقتي") }
             Spacer(Modifier.height(10.dp))
 
             // Remote host switch target (validated before it can be used).
             OutlinedTextField(
-                value = hostName, onValueChange = { hostName = it },
+                value = state.hostName,
+                onValueChange = { update(state.copy(hostName = it)) },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("اسم المضيف البعيد") }, singleLine = true
             )
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
-                value = hostAddr, onValueChange = { hostAddr = it },
+                value = state.hostAddr,
+                onValueChange = { update(state.copy(hostAddr = it)) },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("العنوان (host)") }, singleLine = true
             )
-            val host = RemoteHost(hostName.trim(), hostAddr.trim())
+            val host = RemoteHost(state.hostName.trim(), state.hostAddr.trim())
             Text(
                 if (host.valid()) "جاهز للتبديل: ${host.label()}"
                 else "اكتب الاسم والعنوان عشان يبقى المضيف صالح",
@@ -119,16 +126,16 @@ fun MikaDshSection(orderText: String) {
             // Native/web surface switch; conversation is preserved either way.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
-                    selected = surface == UiSurface.NATIVE,
-                    onClick = { surface = UiSurface.NATIVE },
+                    selected = state.surface == UiSurface.NATIVE,
+                    onClick = { update(state.copy(surface = UiSurface.NATIVE)) },
                     label = { Text("واجهة أصلية") }
                 )
                 FilterChip(
-                    selected = surface == UiSurface.WEB,
-                    onClick = { surface = UiSurface.WEB },
+                    selected = state.surface == UiSurface.WEB,
+                    onClick = { update(state.copy(surface = UiSurface.WEB)) },
                     label = { Text("واجهة ويب") }
                 )
-                OutlinedButton(onClick = { surface = UiSwitch.toggle(surface) }) {
+                OutlinedButton(onClick = { update(state.copy(surface = UiSwitch.toggle(state.surface))) }) {
                     Text("بدل السطح")
                 }
             }
@@ -139,8 +146,8 @@ fun MikaDshSection(orderText: String) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconStyle.entries.forEach { style ->
                     FilterChip(
-                        selected = iconStyle == style,
-                        onClick = { iconStyle = style },
+                        selected = state.iconStyle == style,
+                        onClick = { update(state.copy(iconStyle = style)) },
                         label = { Text(style.name) }
                     )
                 }
@@ -149,7 +156,8 @@ fun MikaDshSection(orderText: String) {
                 Checkbox(
                     checked = capsule.visible,
                     onCheckedChange = {
-                        capsule = if (it) capsule.show("موسى يعمل") else capsule.hide()
+                        val c = if (it) capsule.show("موسى يعمل") else capsule.hide()
+                        update(state.copy(capsuleVisible = c.visible, capsuleLabel = c.label))
                     }
                 )
                 Text(
@@ -172,8 +180,8 @@ fun MikaDshSection(orderText: String) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MessageChannels.all.forEach { c ->
                     FilterChip(
-                        selected = channel == c,
-                        onClick = { channel = c },
+                        selected = state.channel == c,
+                        onClick = { update(state.copy(channel = c)) },
                         label = { Text(c) }
                     )
                 }
@@ -181,8 +189,8 @@ fun MikaDshSection(orderText: String) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = channelApproved, onCheckedChange = { channelApproved = it })
                 Text(
-                    if (MessageChannels.allowed(channel, channelApproved))
-                        "القناة $channel مسموحة بموافقتك"
+                    if (MessageChannels.allowed(state.channel, channelApproved))
+                        "القناة ${state.channel} مسموحة بموافقتك في الجلسة دي"
                     else "القناة مقفولة لحد ما توافق بنفسك",
                     fontSize = 13.sp
                 )
