@@ -233,12 +233,13 @@ object ChannelSender {
 
 // ---------- H019-H025 true PiP activity + Shizuku-optional core ----------
 object PipCore {
-    /** PiP aspect must stay within Android limits (approx 1:2.39 .. 2.39:1). */
-    fun aspect(w: Int, h: Int): Rational {
-        val r = Rational(w.coerceAtLeast(1), h.coerceAtLeast(1))
-        val v = r.toFloat()
-        return when { v > 2.39f -> Rational(239, 100); v < 0.42f -> Rational(100, 239); else -> r }
-    }
+    /**
+     * PiP aspect within Android limits (approx 1:2.39 .. 2.39:1), as the
+     * pure [PipAspect] from LiveWindowPip. android.util.Rational is an
+     * android.jar stub in plain unit tests (RuntimeException: Stub!), so
+     * it is built only at the PictureInPictureParams boundary below.
+     */
+    fun aspect(w: Int, h: Int): PipAspect = clampPipAspect(w, h)
     val actions = listOf("فتح", "إيقاف مؤقت", "إيقاف طارئ")
     fun supported(api: Int, hasFeature: Boolean): Boolean = api >= 26 && hasFeature
 }
@@ -267,7 +268,7 @@ class MusaPipActivity : ComponentActivity() {
 
     private fun pipParams(autoEnter: Boolean): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(PipCore.aspect(16, 9))
+            .setAspectRatio(PipCore.aspect(16, 9).let { Rational(it.numerator, it.denominator) })
             .setActions(PipCore.actions.mapIndexed { i, title ->
                 val action = when (i) {
                     0 -> Intent(this, MainActivity::class.java)
