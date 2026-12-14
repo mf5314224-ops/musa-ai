@@ -800,28 +800,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                val result = ModelManager.download(
-                    ctx, model,
-                    hfToken = _ui.value.hfToken.ifBlank { null }
-                ) { downloaded, total ->
-                    lastTotal = total
-                    _ui.update {
-                        it.copy(downloadState = DownloadState.Downloading(downloaded, total))
-                    }
-                }
-                result.onSuccess {
-                    refreshDownloaded()
-                    markEnteredChat()
-                    if (_ui.value.selectedModel.id == model.id) warmUpModel()
-                    _ui.update {
-                        it.copy(downloadState = DownloadState.Idle, downloadingModelId = null)
-                    }
-                }.onFailure { e ->
-                    _ui.update {
-                        it.copy(
-                            downloadState = DownloadState.Error(e.message ?: "فشل التحميل"),
-                            downloadingModelId = null
-                        )
+                // Gemini 112: progress as Flow (DownloadFlow wraps resumable ModelManager).
+                DownloadFlow.download(ctx, model, _ui.value.hfToken.ifBlank { null }).collect { ev ->
+                    when (ev) {
+                        is DownloadEvent.Progress -> {
+                            lastTotal = ev.total
+                            _ui.update { it.copy(downloadState = DownloadState.Downloading(ev.downloaded, ev.total)) }
+                        }
+                        is DownloadEvent.Done -> {
+                            refreshDownloaded(); markEnteredChat()
+                            if (_ui.value.selectedModel.id == model.id) warmUpModel()
+                            _ui.update { it.copy(downloadState = DownloadState.Idle, downloadingModelId = null) }
+                        }
+                        is DownloadEvent.Failed -> _ui.update {
+                            it.copy(downloadState = DownloadState.Error(ev.message), downloadingModelId = null)
+                        }
                     }
                 }
             } catch (e: CancellationException) {
