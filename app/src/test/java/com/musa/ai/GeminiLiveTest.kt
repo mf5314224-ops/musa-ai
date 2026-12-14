@@ -44,8 +44,8 @@ class GeminiLiveTest {
         assertNull(ChannelSender.intent("in-app", "سلام"))
     }
     @Test fun pipAndShizuku() {
-        assertEquals(16f / 9f, PipCore.aspect(16, 9).toFloat(), 0.01f)
-        assertTrue(PipCore.aspect(100, 1).toFloat() <= 2.39f)
+        assertEquals(16.0 / 9.0, PipCore.aspect(16, 9).ratio, 0.01)
+        assertTrue(PipCore.aspect(100, 1).ratio <= 2.39)
         assertTrue(PipCore.supported(31, true)); assertFalse(PipCore.supported(25, true))
         assertTrue(ShizukuCore.allowed("battery")); assertFalse(ShizukuCore.allowed("shell"))
     }
