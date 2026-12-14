@@ -116,14 +116,26 @@ def screencap(out_dir, name):
 
 
 def dump_ui():
-    for attempt in range(5):
+    # Never fall back to a stale /tmp dump: on a TCG (no-KVM) emulator a
+    # failed dump previously re-parsed the PREVIOUS screen, so the
+    # onboarding loop could spin on an old ANR dialog / old texts and
+    # mask a disconnected emulator (CI 308/313/326/329 pattern).
+    last_exc = None
+    for attempt in range(3):
         try:
-            adb("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=60)
-            adb("pull", "/sdcard/window_dump.xml", "/tmp/window_dump.xml", timeout=60)
+            if os.path.exists("/tmp/window_dump.xml"):
+                os.remove("/tmp/window_dump.xml")
+            r = adb("shell", "uiautomator", "dump", "/sdcard/window_dump.xml", timeout=30)
+            if r.returncode != 0:
+                raise RuntimeError(f"uiautomator dump rc={r.returncode}: {r.stdout} {r.stderr}")
+            r = adb("pull", "/sdcard/window_dump.xml", "/tmp/window_dump.xml", timeout=30)
+            if r.returncode != 0 or not os.path.exists("/tmp/window_dump.xml"):
+                raise RuntimeError(f"adb pull dump rc={r.returncode}: {r.stdout} {r.stderr}")
             return ET.parse("/tmp/window_dump.xml").getroot()
-        except Exception:
+        except Exception as exc:
+            last_exc = exc
             time.sleep(5)
-    return ET.parse("/tmp/window_dump.xml").getroot()
+    raise RuntimeError(f"UI dump failed after 3 tries: {last_exc}")
 
 
 def find_node(root, *needles):
@@ -603,7 +615,11 @@ def main():
     log(f"installing {args.apk}...")
     install_apk(args.apk)
 
-    adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1", timeout=60)
+    # boot_completed != system idle on TCG: give system_server a settle
+    # window after install (dexopt/package scan) before first launch,
+    # and launch via am (deterministic, lighter than monkey).
+    time.sleep(15)
+    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity", timeout=60)
     time.sleep(8)
     screencap(args.out_dir, "01-launched.png")
 
@@ -623,7 +639,17 @@ def main():
                 return node
         return None
     root = None
-    for attempt in range(24):
+    # Deadline-based, not attempt-based: each dump on TCG can take
+    # 30-60s, so "24 attempts" was an unbounded/variable wait, and
+    # tapping ANR "Wait" consumed attempts meant for the model screen.
+    # "Process system isn't responding" is a system_server ANR under
+    # software CPU emulation (pre-existing, CI 326/329), not an app
+    # crash: tap Wait (bounded), keep waiting for the real markers.
+    # Gate is NOT weakened: same exact markers, fail if absent.
+    deadline = time.time() + 300
+    anr_waits = 0
+    relaunched = False
+    while time.time() < deadline:
         try:
             root = dump_ui()
         except Exception as exc:
@@ -632,18 +658,28 @@ def main():
             continue
         if any(find_node(root, m) is not None for m in MODEL_MARKERS):
             break
-        wait_btn = exact_node(root, "Wait")
-        if wait_btn is not None:
-            log("ANR dialog; tapping Wait")
-            tap_node(wait_btn)
-            time.sleep(10)
-            continue
-        if attempt == 11:
-            log("model screen not seen in ~60s; relaunching once")
-            adb("shell", "monkey", "-p", PKG, "-c",
-                "android.intent.category.LAUNCHER", "1", timeout=60)
-        texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
-        log(f"waiting for model screen ({attempt+1}/24); texts: {texts[:15]}")
+        texts = [n.get("text") for n in root.iter() if n.get("text")]
+        if any("isn't responding" in (t or "") for t in texts):
+            wait_btn = exact_node(root, "Wait")
+            if wait_btn is not None and anr_waits < 6:
+                anr_waits += 1
+                log(f"system ANR dialog; tapping Wait ({anr_waits}/6)")
+                tap_node(wait_btn)
+                time.sleep(15)
+                continue
+            log(f"system ANR persists after {anr_waits} Waits; texts: {texts[:10]}")
+        if not relaunched and time.time() > deadline - 180:
+            # Half the budget gone, no markers, no ANR handling above:
+            # one relaunch only, and only if our process is not alive.
+            alive = adb("shell", "pidof", PKG, timeout=30).stdout.strip()
+            if not alive:
+                log("app process not alive; relaunching once via am")
+                adb("shell", "am", "start", "-W", "-n",
+                    f"{PKG}/.MainActivity", timeout=60)
+            else:
+                log(f"app alive (pid {alive}) but markers absent; not relaunching")
+            relaunched = True
+        log(f"waiting for model screen; texts: {texts[:15]}")
         time.sleep(5)
     if root is None or not any(find_node(root, m) is not None for m in MODEL_MARKERS):
         screencap(args.out_dir, "01-onboarding-fail.png")
