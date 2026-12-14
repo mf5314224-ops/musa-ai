@@ -1,0 +1,2 @@
+MIKA: ideas studied under Apache License 2.0 (wangzan101/Mika). No Mika code copied; original Kotlin implementation. Apache-2.0 full text: https://www.apache.org/licenses/LICENSE-2.0
+DSH-GO: app is AGPL-3.0 (ccch1mneyyy/dsh-go); sdk/examples MIT. CLEAN-ROOM: no DSH-GO code, assets, name, logo or mascots copied into Musa AI; only publicly described feature ideas reimplemented originally. If AGPL code is ever incorporated, Musa AI must comply with AGPL-3.0, attribution, and the author's contact request.
