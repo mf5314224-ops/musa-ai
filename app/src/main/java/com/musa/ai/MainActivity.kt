@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.musa.ai.ui.chat.MusaChatScreen
+import com.musa.ai.ui.components.LocalEmulatorSafeMode
 import com.musa.ai.ui.theme.MusaTheme
 import com.musa.ai.voice.VoiceScreen
 
@@ -83,8 +84,18 @@ class MainActivity : ComponentActivity() {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(pipStopReceiver, IntentFilter(PIP_ACTION_STOP))
         }
+        // Emulator safe mode (Gemini hard batch 1): explicit extra
+        // from the smoke script wins; otherwise strong emulator
+        // signals only. Real phones always get full Liquid Glass.
+        val safeMode = EmulatorSafeMode.current(
+            if (intent.hasExtra(EmulatorSafeMode.EXTRA))
+                intent.getBooleanExtra(EmulatorSafeMode.EXTRA, false)
+            else null
+        )
         setContent {
-            MusaApp()
+            CompositionLocalProvider(LocalEmulatorSafeMode provides safeMode) {
+                MusaApp()
+            }
         }
     }
 
