@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import com.musa.ai.VoiceAudioRouter
 import com.musa.ai.metrics.MetricsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,10 +105,12 @@ class VoiceSession(
             }
             return
         }
-        _ui.update { it.copy(state = VoiceState.CONNECTING, error = null) }
+        val routed = runCatching { VoiceAudioRouter.route(appContext) }.getOrNull()
+        _ui.update { it.copy(state = VoiceState.CONNECTING, error = routed?.takeIf { r -> r.startsWith("تعذّر") }) }
         try {
             audioTrack = buildAudioTrack().apply { play() }
         } catch (e: Exception) {
+            runCatching { VoiceAudioRouter.clear(appContext) }
             _ui.update {
                 it.copy(state = VoiceState.ERROR, error = "تعذّر تشغيل السماعة: ${e.message}")
             }
@@ -122,6 +125,7 @@ class VoiceSession(
 
     /** Stop the session cleanly: recorder, socket and player. Idempotent. */
     fun stop() {
+        runCatching { VoiceAudioRouter.clear(appContext) }
         recording = false
         recordJob?.cancel()
         recordJob = null
