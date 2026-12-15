@@ -1,0 +1,28 @@
+name: Go/No-Go Gate (Batch4)
+
+# Separate from android.yml (untouched). Manual only: a push trigger
+# would count itself and could never prove three prior greens.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  go-nogo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Benchmark + PiP + three-green self-tests
+        run: |
+          chmod +x scripts/run_fair_benchmark.sh \
+            scripts/emulator_smoke_test.sh \
+            scripts/verify_three_green_ci.sh
+          ./scripts/run_fair_benchmark.sh --self-test
+          ./scripts/emulator_smoke_test.sh --self-test
+          ./scripts/verify_three_green_ci.sh --self-test
+      - name: Verify three consecutive green Android CI runs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/verify_three_green_ci.sh "${{ github.repository }}" android.yml
