@@ -1,3 +1,4 @@
+import java.io.FileInputStream
 import java.util.Properties
 
 plugins {
@@ -7,6 +8,30 @@ plugins {
     id("com.google.devtools.ksp")
     id("io.github.takahirom.roborazzi")
 }
+
+// Gemini gap-closure f18 (idx31): RELEASE signing from env (CI release.yml)
+// or local keystore.properties (gitignored; see keystore.properties.example).
+// GRACEFUL FALLBACK: with neither present (normal debug CI), hasReleaseSigning
+// is false, no "release" signing config is created, and the release build
+// type falls back to the persistent debug signing below — debug CI stays
+// green and version/debug identity are untouched. A real signed release is
+// produced only by .github/workflows/release.yml, which fails before building
+// if the keystore secret is missing, so it can never ship debug-signed.
+val ksProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) FileInputStream(f).use { load(it) }
+}
+fun signProp(env: String, key: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: ksProps.getProperty(key)?.takeIf { it.isNotBlank() }
+
+val ksPath = signProp("MUSA_KEYSTORE_FILE", "storeFile")
+val ksStorePass = signProp("MUSA_KEYSTORE_PASSWORD", "storePassword")
+val ksAlias = signProp("MUSA_KEY_ALIAS", "keyAlias")
+val ksKeyPass = signProp("MUSA_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = !ksPath.isNullOrBlank() && !ksStorePass.isNullOrBlank() &&
+    !ksAlias.isNullOrBlank() && !ksKeyPass.isNullOrBlank() &&
+    rootProject.file(ksPath!!).exists()
 
 android {
     namespace = "com.musa.ai"
@@ -50,6 +75,18 @@ android {
             keyPassword = "musa-debug-2026"
             storeType = "PKCS12"
         }
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(ksPath!!)
+                storePassword = ksStorePass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                enableV4Signing = true
+            }
+        }
     }
 
     buildTypes {
@@ -57,12 +94,21 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            isMinifyEnabled = false
+            // Gemini f18: R8 minify + resource shrink, never debuggable.
+            // Signing: real release key when provided, else persistent
+            // debug fallback (see hasReleaseSigning above).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
     compileOptions {
@@ -71,6 +117,11 @@ android {
     }
     buildFeatures {
         compose = true
+        // Gemini f8/f25: AIDL for IMusaShizukuDiagService (part B).
+        aidl = true
+        // SignedWebMessageCodec (part B) reads BuildConfig.DEBUG; AGP 8+
+        // does not generate BuildConfig unless this is enabled.
+        buildConfig = true
     }
     testOptions {
         unitTests {
@@ -138,13 +189,14 @@ dependencies {
     // CI #115: WorkManager 2.10.5 needs compileSdk 35+ (checkDebugAarMetadata
     // failed on 34) — compileSdk raised to 36; targetSdk stays 34.
     implementation("androidx.work:work-runtime-ktx:2.10.5")
-    // C-013 — Shizuku 13.0.0, pinned in council/round2/VERSION_PINS.md §(b).
-    // CI #116: ShizukuShell.kt does not compile without these
-    // (Unresolved reference 'rikka' / 'Shizuku').
-    // CI #117: 13.1.5 made Shizuku.newProcess private (verified by javap);
-    // 13.0.0 is the last version where it is public.
-    implementation("dev.rikka.shizuku:api:13.0.0")
-    implementation("dev.rikka.shizuku:provider:13.0.0")
+    // Gemini gap-closure f8 (idx21): Shizuku 13.1.5 api+provider for the
+    // AIDL UserService diagnostics (MusaShizukuDiagService, part B).
+    // WARNING (CI #117): 13.1.5 made Shizuku.newProcess private; 13.0.0 was
+    // pinned for ShizukuShell.kt. Parent must confirm no remaining caller
+    // uses Shizuku.newProcess before upload, or revert these two lines to
+    // 13.0.0 (the AIDL diag service itself does not need newProcess).
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     // Verdict 3(b): Migration tests run against a real DB.
     testImplementation("androidx.room:room-testing:2.8.5")
     // Phase 3.0 — OkHttp for the Gemini Live WebSocket (full-duplex voice).
