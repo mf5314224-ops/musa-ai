@@ -58,6 +58,16 @@ class AgentApprovalCoordinator(
 
     fun classifyRisk(toolName: String, args: Map<String, String>): ActionRiskTier {
         val normalizedTool = toolName.trim().lowercase()
+        // CI430 fix (Gemini): typing inside a messaging package is
+        // EXTERNAL_COMM first, before any scan of the message text
+        // (e.g. an sk- key or destructive/shell-looking words inside it).
+        // Secret hiding in the approval preview is redactSecrets' job.
+        val targetPkg = (args["target_package"] ?: args["package"] ?: args["app"] ?: "").lowercase()
+        val isMessagingPackage = EXTERNAL_PACKAGES.any { targetPkg.contains(it) }
+        val isTextInputTool = normalizedTool == "accessibility_type_text" || normalizedTool == "type_text"
+        if (isMessagingPackage && isTextInputTool) {
+            return ActionRiskTier.EXTERNAL_COMM
+        }
         val combined = "$normalizedTool ${args.entries.joinToString(" ") { "${it.key}=${it.value}" }}".lowercase()
 
         if (isShellInjectionAttempt(combined)) {
@@ -74,8 +84,6 @@ class AgentApprovalCoordinator(
         }
         // Batch7: contextual escalation inside messaging/mail/dialer
         // packages or send/call keywords.
-        val targetPkg = (args["target_package"] ?: args["package"] ?: args["app"] ?: "").lowercase()
-        val isMessagingPackage = EXTERNAL_PACKAGES.any { targetPkg.contains(it) }
         if (isMessagingPackage || EXTERNAL_KEYWORDS.any { combined.contains(it) }) {
             return ActionRiskTier.EXTERNAL_COMM
         }
@@ -222,9 +230,18 @@ class AgentApprovalCoordinator(
     // (same as Batch5). Redaction reuses GeminiSecurity.redact plus the
     // Bearer/secret_ patterns proven in the CI412 fix; shell-injection
     // and confirmation checks are local keyword guards.
-    private fun redactSecrets(text: String): String = GeminiSecurity.redact(text)
-        .replace(Regex("(?i)Bearer\\s+\\S+"), "Bearer \u2022\u2022\u2022")
-        .replace(Regex("(?i)(secret|token)[_-][A-Za-z0-9_-]+"), "$1_\u2022\u2022\u2022")
+    private fun redactSecrets(text: String): String {
+        var sanitized = GeminiSecurity.redact(text)
+            .replace(Regex("(?i)Bearer\\s+\\S+"), "Bearer •••")
+            .replace(Regex("(?i)(secret|token)[_-][A-Za-z0-9_-]+"), "$1_•••")
+        // CI430 fix (Gemini SECRET_PATTERNS, kept local — no SecurityGuard
+        // file in repo): Google AIza keys, sk-/sk-proj-/sk-ant-/sk-live-/
+        // sk-test- keys, and bearer/token/api-key/secret assignments.
+        for (pattern in SECRET_PATTERNS) {
+            sanitized = pattern.replace(sanitized, "[REDACTED]")
+        }
+        return sanitized
+    }
 
     private fun isShellInjectionAttempt(text: String): Boolean =
         SHELL_INJECTION_MARKERS.any { text.contains(it) }
@@ -234,6 +251,11 @@ class AgentApprovalCoordinator(
             DESTRUCTIVE_KEYWORDS.any { text.contains(it) }
 
     companion object {
+        private val SECRET_PATTERNS = listOf(
+            Regex("""AIza[0-9A-Za-z\-_]{16,}"""),
+            Regex("""(?i)\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_\-]{6,}\b"""),
+            Regex("""(?i)\b(bearer|token|api[_-]?key|secret)\s*[:=]\s*[^\s|,"']+""")
+        )
         private val SHELL_INJECTION_MARKERS = listOf(
             "; rm", "&& rm", "| sh", "| bash", "`", "\$(",
             "chmod 777", "su -c", ">/dev/", "curl ", "wget "
