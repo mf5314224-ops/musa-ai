@@ -152,7 +152,7 @@ object SimpleArabicCopy {
     const val TOOL_ENABLED_LABEL = "مفعّلة"
     const val TOOL_DISABLED_LABEL = "متوقفة"
 
-    // مظهر التطبيق والتفضيلات (بدون إعداد لون التطبيق)
+    // مظهر التطبيق والتفضيلات
     const val SETTINGS_APPEARANCE_TITLE = "مظهر التطبيق"
     const val SETTINGS_APPEARANCE_SUBTITLE = "اختر بين المظهر الداكن أو الفاتح أو حسب الجهاز"
     const val SETTINGS_VOICE_TITLE = "الدردشة الصوتية"
@@ -167,6 +167,19 @@ object SimpleArabicCopy {
     const val APPROVAL_SUBTITLE = "لن يقوم موسى بهذه الخطوة إلا بعد موافقتك."
     const val APPROVAL_CONFIRM_BTN = "موافق"
     const val APPROVAL_CANCEL_BTN = "إلغاء"
+
+
+    // مجلس الوكلاء داخل الإعدادات: التطبيق لا يصل وحده لملفات الوكلاء الخاصة
+    // على الهاتف، فيختار المستخدم ملف الدردشة مرة واحدة ويتذكّره التطبيق.
+    const val SETTINGS_COUNCIL_TITLE = "مجلس الوكلاء"
+    const val SETTINGS_COUNCIL_SUBTITLE = "اختر ملف دردشة الوكلاء من هاتفك لعرضه هنا"
+    const val COUNCIL_REFRESH_ACTION = "تحديث"
+    const val COUNCIL_PICK_FILE_ACTION = "اختيار ملف"
+    const val COUNCIL_LOADING_LABEL = "جارٍ قراءة دردشة الوكلاء..."
+    const val COUNCIL_EMPTY_TITLE = "لا توجد رسائل مجلس معروضة بعد"
+    const val COUNCIL_EMPTY_SUBTITLE = "التطبيق لا يصل وحده إلى ملفات الوكلاء الخاصة على هاتفك. اضغط «اختيار ملف» واختر ملف دردشة الوكلاء مرة واحدة، وسيتذكّره التطبيق بعد ذلك."
+    const val COUNCIL_INPUT_PLACEHOLDER = "اكتب توجيهًا لمجلس الوكلاء..."
+    const val COUNCIL_USER_SENDER_LABEL = "أنت"
 
     fun drawerItemLabel(item: DrawerNavItem): String = when (item) {
         DrawerNavItem.IMAGES -> DRAWER_ITEM_IMAGES
@@ -184,6 +197,7 @@ object SimpleArabicCopy {
         SettingsSection.CONNECTIONS -> SETTINGS_CONNECTIONS_TITLE
         SettingsSection.EXTENSIONS -> SETTINGS_EXTENSIONS_TITLE
         SettingsSection.PHONE_CONTROL -> SETTINGS_PHONE_CONTROL_TITLE
+        SettingsSection.AGENTS_COUNCIL -> SETTINGS_COUNCIL_TITLE
         SettingsSection.HISTORY -> SETTINGS_TAB_HISTORY
         SettingsSection.TASKS -> SETTINGS_TAB_TASKS
         SettingsSection.TOOLS -> SETTINGS_TAB_TOOLS
@@ -360,6 +374,15 @@ object SimpleArabicCopy {
         add(APPROVAL_SUBTITLE)
         add(APPROVAL_CONFIRM_BTN)
         add(APPROVAL_CANCEL_BTN)
+        add(SETTINGS_COUNCIL_TITLE)
+        add(SETTINGS_COUNCIL_SUBTITLE)
+        add(COUNCIL_REFRESH_ACTION)
+        add(COUNCIL_PICK_FILE_ACTION)
+        add(COUNCIL_LOADING_LABEL)
+        add(COUNCIL_EMPTY_TITLE)
+        add(COUNCIL_EMPTY_SUBTITLE)
+        add(COUNCIL_INPUT_PLACEHOLDER)
+        add(COUNCIL_USER_SENDER_LABEL)
         DrawerNavItem.entries.forEach { add(drawerItemLabel(it)) }
         SettingsSection.entries.forEach { add(settingsSectionLabel(it)) }
         AppAppearanceMode.entries.forEach { add(appearanceModeLabel(it)) }
