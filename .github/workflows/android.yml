@@ -683,17 +683,102 @@ jobs:
           name: musa-ai-debug-apk
           path: apk
 
+      # Gemini emulator fix (2026-12-15): enable FREE /dev/kvm when
+      # the runner exposes it (hardware acceleration, 0$). Diagnosis:
+      # pixel_6 + swiftshader + TCG software CPU starved system_server
+      # into System UI ANR and swallowed the download tap (CI 337-344).
+      # If KVM is absent the job still runs on TCG (ANDROID_I_WANT_MY_TCG
+      # above) with the lower profile + cores/memory below; Firebase /
+      # paid runners are NOT used without Mahmoud's explicit decision.
+      - name: Enable free /dev/kvm if supported by runner
+        id: kvm_check
+        run: |
+          set -euo pipefail
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "has_kvm=true" >> "$GITHUB_OUTPUT"
+            echo "KVM_STATUS=ENABLED (hardware accelerated, free)"
+          else
+            echo "has_kvm=false" >> "$GITHUB_OUTPUT"
+            echo "KVM_STATUS=DISABLED (TCG swiftshader, lower profile)"
+          fi
+
+      # Gemini: honest download proof against a LOCAL fixture server
+      # on the runner (emulator reaches it at 10.0.2.2:18080). ~3.7 MB
+      # throttled Range-capable file proves the real pipeline
+      # تحميل -> إيقاف مؤقت -> استئناف -> اكتمال + SHA-256; it never
+      # claims the 2.75 GB model downloaded. Free, no external network.
+      - name: Start local Range-capable model fixture server
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/musa_fixture
+          cat > /tmp/musa_fixture/server.py <<'PYEOF'
+          import hashlib, http.server, os, socketserver, time
+          os.makedirs("/tmp/musa_fixture", exist_ok=True)
+          fixture_path = "/tmp/musa_fixture/qwen_smoke_fixture.task"
+          data = (b"MUSA_MODEL_BLOCK_" * 220000)
+          with open(fixture_path, "wb") as f:
+              f.write(data)
+          with open("/tmp/musa_fixture/sha256.txt", "w") as f:
+              f.write(hashlib.sha256(data).hexdigest())
+          with open("/tmp/musa_fixture/size.txt", "w") as f:
+              f.write(str(len(data)))
+          class ThrottledRangeHandler(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path == "/health":
+                      self.send_response(200); self.end_headers()
+                      self.wfile.write(b"OK"); return
+                  size = os.path.getsize(fixture_path)
+                  rng = self.headers.get("Range")
+                  start, end, status = 0, size - 1, 200
+                  if rng and rng.startswith("bytes="):
+                      parts = rng.removeprefix("bytes=").split("-")
+                      start = int(parts[0]) if parts[0] else 0
+                      end = int(parts[1]) if len(parts) > 1 and parts[1] else size - 1
+                      status = 206
+                  length = end - start + 1
+                  self.send_response(status)
+                  self.send_header("Content-Type", "application/octet-stream")
+                  self.send_header("Accept-Ranges", "bytes")
+                  self.send_header("Content-Length", str(length))
+                  if status == 206:
+                      self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                  self.end_headers()
+                  with open(fixture_path, "rb") as f:
+                      f.seek(start); sent = 0
+                      while sent < length:
+                          chunk = f.read(min(65536, length - sent))
+                          if not chunk: break
+                          self.wfile.write(chunk); sent += len(chunk)
+                          time.sleep(0.15)
+              def log_message(self, *args): pass
+          with socketserver.TCPServer(("0.0.0.0", 18080), ThrottledRangeHandler) as httpd:
+              httpd.serve_forever()
+          PYEOF
+          nohup python3 /tmp/musa_fixture/server.py > /tmp/musa_fixture/server.log 2>&1 &
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:18080/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/health
+          echo "fixture size=$(cat /tmp/musa_fixture/size.txt) sha256=$(cat /tmp/musa_fixture/sha256.txt)"
+
       - name: Run emulator smoke test
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: default
           arch: x86_64
-          profile: pixel_6
+          # Gemini low-overhead profile: pixel_2 (1080x1920) instead of
+          # pixel_6 (1080x2400) cuts swiftshader load; the runner action
+          # cannot force Gemini's manual 720x1280 AVD config (see PLAN).
+          profile: pixel_2
           emulator-boot-timeout: 1200
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 3072 -cores 2
           disable-animations: true
-          script: python3 .github/scripts/emulator-smoke-test.py apk/app-debug.apk --out-dir smoke-out
+          script: python3 .github/scripts/emulator-smoke-test.py apk/app-debug.apk --out-dir smoke-out --fixture-url http://10.0.2.2:18080/qwen_smoke_fixture.task --fixture-size-file /tmp/musa_fixture/size.txt --fixture-sha256-file /tmp/musa_fixture/sha256.txt
 
       - name: Upload smoke test evidence
         if: always()
