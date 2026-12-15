@@ -46,7 +46,8 @@ import com.musa.ai.accessibility.MusaAccessibilityDriverAdapter
 import com.musa.ai.core.security.KeystoreApprovalTokenCipher
 import com.musa.ai.ui.components.LocalEmulatorSafeMode
 import com.musa.ai.ui.details.SimpleDetailsScreen
-import com.musa.ai.ui.home.MusaHomeScreen
+import com.musa.ai.ui.home.*
+import com.musa.ai.ui.settings.MusaSettingsScreen
 import com.musa.ai.ui.home.MusaHomeUiState
 import com.musa.ai.ui.home.SimpleChatMessage
 import com.musa.ai.ui.theme.MusaLiquidGlassTheme
@@ -228,91 +229,60 @@ fun MusaApp() {
     // behind the small "تفاصيل" button; settings are reached from
     // there. The old HUD/dock/destination bar/benchmark route are
     // no longer composed here.
-    var showDetails by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = showDetails || ui.showSettings) {
-        if (ui.showSettings) vm.toggleSettings(false) else showDetails = false
-    }
+    var agentMode by rememberSaveable { mutableStateOf(false) }
+    var voiceMode by rememberSaveable { mutableStateOf(false) }
+    var appearance by rememberSaveable { mutableStateOf(AppAppearanceMode.DARK) }
+    var phoneControl by rememberSaveable { mutableStateOf(true) }
+    var phoneLevel by rememberSaveable { mutableStateOf(PhoneControlLevel.ASK_EVERY_STEP) }
+    var selectedModel by rememberSaveable { mutableStateOf(DefaultModelOptions.first().id) }
+    var tools by remember { mutableStateOf(DefaultToolOptions) }
+    BackHandler(enabled = ui.showSettings) { vm.toggleSettings(false) }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MusaLiquidGlassTheme {
-            MaterialTheme(
-                colorScheme = MusaSimpleDarkColors,
-                typography = MusaSimpleTypography
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
+            MaterialTheme(colorScheme = MusaSimpleDarkColors, typography = MusaSimpleTypography) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when {
                         inPip -> {
                             val pipState = activity?.pipController?.state?.collectAsState()?.value
-                            if (pipState != null) MusaPipSurface(pipState = pipState)
-                            else MusaPipCompactOverlay()
+                            if (pipState != null) MusaPipSurface(pipState = pipState) else MusaPipCompactOverlay()
                         }
-                        ui.showSettings -> SettingsScreen(
-                            state = ui,
+                        ui.showSettings -> MusaSettingsScreen(
+                            historyEntries = if (ui.messages.isEmpty()) emptyList() else listOf(ChatHistoryEntry("current","المحادثة الحالية",ui.messages.last().text.take(60),"الآن")),
+                            taskEntries = emptyList(), toolOptions = tools,
+                            onSelectHistory = { vm.toggleSettings(false) }, onClearHistory = { vm.newChat() },
+                            onStopTask = {}, onToggleTool = { id,on -> tools = tools.map { if(it.id==id) it.copy(isEnabled=on) else it } },
+                            onNewChat = { vm.newChat(); vm.toggleSettings(false) },
                             onBack = { vm.toggleSettings(false) },
-                            onSelectModel = { vm.selectModel(it) },
-                            onDownloadModel = { vm.downloadModel(it) },
-                            onDeleteModel = { vm.deleteModel(it) },
-                            onCancelDownload = { vm.cancelDownload() },
-                            onBackendChange = { vm.setBackend(it) },
-                            onThinkingChange = { vm.setThinking(it) },
-                            onCloudChange = { enabled, key -> vm.setCloud(enabled, key) },
-                            onProviderKeyChange = { provider, key ->
-                                vm.setProviderKey(provider, key)
-                            },
-                            onHfTokenChange = { vm.setHfToken(it) },
-                            onDarkModeChange = { vm.setDarkMode(it) },
-                            onThemePresetChange = { vm.setThemePreset(it) },
-                            onControlTierChange = { vm.setControlTier(it) },
-                            securityAudit = securityAudit,
-                            onRunSecurityAndAccessibilityAudit = {
-                                vm.onRunSecurityAndAccessibilityAudit()
-                            }
+                            downloadableModels = ModelCatalog.ALL.map { m -> DownloadableModelEntry(m.id, m.displayName, "نموذج يعمل على هاتفك", "", if (m.id in ui.downloadedIds) ModelDownloadStatus.DOWNLOADED else if (m.id==ui.downloadingModelId) ModelDownloadStatus.DOWNLOADING else ModelDownloadStatus.NOT_DOWNLOADED) },
+                            isPhoneControlEnabled = phoneControl, phoneControlLevel = phoneLevel,
+                            appearanceMode = appearance,
+                            onDownloadModel = { vm.downloadModel(it) }, onActivateDownloadedModel = { vm.selectModel(it) },
+                            onDeleteDownloadedModel = { vm.deleteModel(it) },
+                            onTogglePhoneControl = { phoneControl = it },
+                            onSelectPhoneControlLevel = { phoneLevel = it },
+                            onSelectAppearanceMode = { appearance = it; vm.setDarkMode(it == AppAppearanceMode.DARK) }
                         )
-                        showDetails -> SimpleDetailsScreen(
-                            detailText = "كل شيء يعمل بشكل طبيعي وآمن.",
-                            onBack = { showDetails = false },
-                            onOpenSettings = {
-                                showDetails = false
-                                vm.toggleSettings(true)
-                            }
-                        )
-                        // First run only: no model and no cloud yet.
-                        // Once entered, never yanked back here (C-047).
                         ui.downloadedIds.isEmpty() && !ui.cloudEnabled && !ui.hasEnteredChat ->
-                            DownloadScreen(
-                                models = ModelCatalog.ALL,
-                                downloadedIds = ui.downloadedIds,
-                                downloadState = ui.downloadState,
-                                downloadingModelId = ui.downloadingModelId,
-                                resumedBytes = ui.resumedBytes,
-                                onDownload = { vm.downloadModel(it) },
-                                onCancelDownload = { vm.cancelDownload() },
-                                onOpenSettings = { vm.toggleSettings(true) }
-                            )
+                            DownloadScreen(models = ModelCatalog.ALL, downloadedIds = ui.downloadedIds, downloadState = ui.downloadState, downloadingModelId = ui.downloadingModelId, resumedBytes = ui.resumedBytes, onDownload = { vm.downloadModel(it) }, onCancelDownload = { vm.cancelDownload() }, onOpenSettings = { vm.toggleSettings(true) })
                         else -> MusaHomeScreen(
                             uiState = MusaHomeUiState(
-                                messages = ui.messages
-                                    .filter { it.text.isNotBlank() }
-                                    .map {
-                                        SimpleChatMessage(
-                                            id = it.id.toString(),
-                                            text = it.text,
-                                            isFromUser = it.role == Role.USER
-                                        )
-                                    },
-                                isThinking = ui.isGenerating,
+                                messages = ui.messages.filter { it.text.isNotBlank() }.map { SimpleChatMessage(it.id.toString(), it.text, it.role == Role.USER, agentMode) },
+                                isThinking = ui.isGenerating, isAgentModeEnabled = agentMode,
+                                isVoiceChatModeActive = voiceMode, selectedModelId = selectedModel,
+                                historyEntries = if (ui.messages.isEmpty()) emptyList() else listOf(ChatHistoryEntry("current","المحادثة الحالية",ui.messages.last().text.take(60),"الآن")),
+                                toolOptions = tools, appearanceMode = appearance,
+                                isPhoneControlEnabled = phoneControl, phoneControlLevel = phoneLevel,
                                 pendingApproval = pendingApproval
                             ),
-                            onSendMessage = { prompt ->
-                                vm.setInput(prompt)
-                                vm.send()
-                            },
+                            onSendMessage = { vm.setInput(it); vm.send() },
+                            onToggleAgentMode = { agentMode = !agentMode },
+                            onSelectModel = { selectedModel = it },
+                            onSelectDrawerItem = { vm.toggleSettings(true) },
+                            onSelectHistory = {}, onOpenSettings = { vm.toggleSettings(true) },
                             onNewChat = { vm.newChat() },
                             onApproveRequest = { approvalCoordinator.approveCurrent() },
                             onRejectRequest = { approvalCoordinator.rejectCurrent() },
-                            onOpenDetails = { showDetails = true }
+                            onVoiceModeClick = { voiceMode = !voiceMode }
                         )
                     }
                 }
