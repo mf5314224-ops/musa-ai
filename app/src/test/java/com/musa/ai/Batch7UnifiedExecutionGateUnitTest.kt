@@ -149,23 +149,35 @@ class Batch7UnifiedExecutionGateUnitTest {
         val driver = FakeAccessibilityDriver(foregroundPkg = "com.whatsapp")
         val accessibility = GuardedAccessibilityExecutor(toolExecutor) { driver }
 
+        val secretKey = "sk-proj-DummySecretKey1234567890abcd"
         val job = async {
             accessibility.typeText(
-                taskId = "wa-1",
+                taskId = "wa-sk-1",
                 targetFieldLabel = "حقل الرسالة",
-                text = "مفتاحي AIzaSyDummySecretKey12345678901234567"
+                text = "هذا المفتاح $secretKey لا ترسله لأحد"
             )
         }
 
         while (coordinator.pendingRequest.value == null) delay(5)
         val pending = coordinator.pendingRequest.value!!
-        assertEquals(ActionRiskTier.EXTERNAL_COMM, pending.riskTier)
-        assertFalse(
-            "ممنوع تسريب مفتاح API في معاينة بطاقة الموافقة",
-            pending.redactedArgsPreview.contains("AIzaSyDummySecretKey")
-        )
-        assertEquals("ممنوع الكتابة قبل الموافقة", 0, driver.mutatingCount.get())
 
+        // 1) التصنيف يجب أن يبقى EXTERNAL_COMM رغم وجود مفتاح sk-
+        assertEquals(ActionRiskTier.EXTERNAL_COMM, pending.riskTier)
+
+        // 2) المعاينة يجب ألا تحتوي على المفتاح أو بادئته
+        assertFalse(
+            "ممنوع تسريب مفتاح sk- في معاينة بطاقة الموافقة",
+            pending.redactedArgsPreview.contains("sk-")
+        )
+        assertFalse(
+            "ممنوع تسريب قيمة المفتاح في المعاينة",
+            pending.redactedArgsPreview.contains("DummySecretKey")
+        )
+
+        // 3) لا توجد أي كتابة قبل موافقة المستخدم
+        assertEquals(0, driver.mutatingCount.get())
+
+        // 4) التنفيذ بعد approveCurrent يُرجع TYPE_OK
         val approval = coordinator.approveCurrent() as ApprovalOutcome.Approved
         val res = job.await() as GuardedExecutionResult.Executed
         assertEquals(ActionRiskTier.EXTERNAL_COMM, res.riskTier)
@@ -173,7 +185,7 @@ class Batch7UnifiedExecutionGateUnitTest {
         assertEquals("TYPE_OK", res.output)
         assertEquals(1, driver.mutatingCount.get())
 
-        // منع إعادة استخدام نفس الرمز
+        // 5) منع إعادة استخدام الرمز أحادي الاستخدام
         assertFalse(
             coordinator.consumeOneTimeToken(
                 encryptedToken = approval.encryptedToken,
@@ -182,7 +194,6 @@ class Batch7UnifiedExecutionGateUnitTest {
             )
         )
     }
-
     @Test
     fun destructiveDeviceActionsAreBlockedOnRejectAndHaltAgentRunnerLoop() = runBlocking {
         val coordinator = AgentApprovalCoordinator(JvmAesGcmApprovalTokenCipher())
