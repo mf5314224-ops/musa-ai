@@ -63,14 +63,21 @@ class AgentApprovalCoordinator(
         if (isShellInjectionAttempt(combined)) {
             return ActionRiskTier.DESTRUCTIVE
         }
+        // Batch7: DroidPath / Accessibility reads never block.
         if (normalizedTool in READ_ONLY_TOOLS && !requiresUserConfirmation(combined)) {
             return ActionRiskTier.READ_ONLY
         }
-        if (EXTERNAL_KEYWORDS.any { combined.contains(it) }) {
-            return ActionRiskTier.EXTERNAL_COMM
-        }
+        // Batch7: destructive/system escalation first, even via an
+        // Accessibility tap (e.g. uninstall button).
         if (DESTRUCTIVE_KEYWORDS.any { combined.contains(it) }) {
             return ActionRiskTier.DESTRUCTIVE
+        }
+        // Batch7: contextual escalation inside messaging/mail/dialer
+        // packages or send/call keywords.
+        val targetPkg = (args["target_package"] ?: args["package"] ?: args["app"] ?: "").lowercase()
+        val isMessagingPackage = EXTERNAL_PACKAGES.any { targetPkg.contains(it) }
+        if (isMessagingPackage || EXTERNAL_KEYWORDS.any { combined.contains(it) }) {
+            return ActionRiskTier.EXTERNAL_COMM
         }
         return ActionRiskTier.MUTATING
     }
@@ -211,7 +218,7 @@ class AgentApprovalCoordinator(
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    // Batch6 adaptation: SecurityGuard does not exist in the repo
+    // Batch6/7 adaptation: SecurityGuard does not exist in the repo
     // (same as Batch5). Redaction reuses GeminiSecurity.redact plus the
     // Bearer/secret_ patterns proven in the CI412 fix; shell-injection
     // and confirmation checks are local keyword guards.
@@ -231,8 +238,26 @@ class AgentApprovalCoordinator(
             "; rm", "&& rm", "| sh", "| bash", "`", "\$(",
             "chmod 777", "su -c", ">/dev/", "curl ", "wget "
         )
-        private val READ_ONLY_TOOLS = setOf("read_screen", "get_time", "list_apps", "search_docs")
-        private val EXTERNAL_KEYWORDS = listOf("whatsapp", "telegram", "sms", "email", "send_message", "واتساب", "تيليجرام", "إرسال رسالة")
-        private val DESTRUCTIVE_KEYWORDS = listOf("delete", "remove", "rm ", "uninstall", "format", "factory", "transfer", "حذف", "تحويل")
+        private val READ_ONLY_TOOLS = setOf(
+            "read_screen", "droidpath_read", "dump_ui_tree", "inspect_node",
+            "get_active_window", "get_device_state", "get_battery_status",
+            "get_time", "list_apps", "search_docs"
+        )
+        private val EXTERNAL_PACKAGES = listOf(
+            "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger",
+            "com.google.android.apps.messaging", "com.android.mms",
+            "com.google.android.gm", "com.android.phone",
+            "com.google.android.dialer"
+        )
+        private val EXTERNAL_KEYWORDS = listOf(
+            "whatsapp", "telegram", "sms", "email", "send_message",
+            "make_call", "dial_number", "واتساب", "تيليجرام",
+            "إرسال رسالة", "إرسال", "اتصال"
+        )
+        private val DESTRUCTIVE_KEYWORDS = listOf(
+            "delete", "remove", "rm ", "uninstall", "format", "factory",
+            "wipe", "clear_data", "force_stop", "revoke_permission",
+            "transfer", "pay_now", "حذف", "إلغاء التثبيت", "مسح البيانات", "تحويل"
+        )
     }
 }
