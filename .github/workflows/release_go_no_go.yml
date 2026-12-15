@@ -1,0 +1,153 @@
+name: Release Go/No-Go Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "وضع البوابة: dry-run (فحص CI + حواجز) أو release (إصدار صارم يشمل دليل الهاتف)"
+        required: true
+        default: "dry-run"
+        type: choice
+        options:
+          - dry-run
+          - release
+      target_branch:
+        description: "الفرع المستهدف للتحقق من 3 CI خضراء متتالية"
+        required: true
+        default: "main"
+        type: string
+      ci_workflow:
+        description: "اسم ملف workflow الخاص بـ CI"
+        required: true
+        default: "android.yml"
+        type: string
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  go_no_go_gate:
+    name: Go/No-Go Verification (3x Consecutive Green CI)
+    runs-on: ubuntu-latest
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      effective_mode: ${{ steps.mode_step.outputs.mode }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Determine Effective Mode
+        id: mode_step
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=${{ inputs.mode || 'dry-run' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Gate Unit Tests & Benchmark Self-Test
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pytest
+          pytest -v scripts/test_go_no_go_gate.py
+          chmod +x scripts/run_fair_benchmark.sh
+          ./scripts/run_fair_benchmark.sh --self-test
+
+      - name: Evaluate Go/No-Go Gate (3 Consecutive Green CI Runs)
+        id: gate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 scripts/go_no_go_gate.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --workflow "${{ inputs.ci_workflow || 'android.yml' }}" \
+            --branch "${{ inputs.target_branch || 'main' }}" \
+            --required-streak 3 \
+            --expected-sha "${GITHUB_SHA}" \
+            --mode "${{ steps.mode_step.outputs.mode }}" \
+            --json-out go_no_go_report.json \
+            --md-out go_no_go_report.md
+
+      - name: Upload Go/No-Go Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-no-go-report-${{ github.run_number }}
+          path: |
+            go_no_go_report.json
+            go_no_go_report.md
+          retention-days: 30
+
+  build_and_verify_release:
+    name: Build & Verify Signed Release APK
+    needs: go_no_go_gate
+    if: needs.go_no_go_gate.outputs.decision == 'GO' && needs.go_no_go_gate.outputs.effective_mode == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          cache: "gradle"
+
+      - name: Assemble Release APK & Verify Signature
+        env:
+          MUSA_KEYSTORE_BASE64: ${{ secrets.MUSA_KEYSTORE_BASE64 }}
+          MUSA_KEYSTORE_PASSWORD: ${{ secrets.MUSA_KEYSTORE_PASSWORD }}
+          MUSA_KEY_ALIAS: ${{ secrets.MUSA_KEY_ALIAS }}
+          MUSA_KEY_PASSWORD: ${{ secrets.MUSA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
+
+          UNSIGNED_APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          test -f "$UNSIGNED_APK"
+
+          mkdir -p dist_release
+          if [ -n "${MUSA_KEYSTORE_BASE64:-}" ]; then
+            KS_FILE="$(mktemp /tmp/musa_ks_XXXXXX.jks)"
+            trap 'rm -f "$KS_FILE"' EXIT
+            echo "$MUSA_KEYSTORE_BASE64" | base64 -d > "$KS_FILE"
+
+            BUILD_TOOLS_DIR="$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)"
+            "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$UNSIGNED_APK" dist_release/musa-ai-aligned.apk
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks "$KS_FILE" \
+              --ks-pass env:MUSA_KEYSTORE_PASSWORD \
+              --ks-key-alias "$MUSA_KEY_ALIAS" \
+              --key-pass env:MUSA_KEY_PASSWORD \
+              --out dist_release/musa-ai-release.apk \
+              dist_release/musa-ai-aligned.apk
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs dist_release/musa-ai-release.apk
+            rm -f dist_release/musa-ai-aligned.apk
+          else
+            echo "::error::MUSA_KEYSTORE_BASE64 secret is missing; refusing unsigned release."
+            exit 1
+          fi
+
+          (cd dist_release && sha256sum musa-ai-release.apk > SHA256SUMS.txt)
+          cat dist_release/SHA256SUMS.txt
+
+      - name: Upload Verified Release APK & Checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: musa-ai-verified-release-${{ github.run_number }}
+          path: |
+            dist_release/musa-ai-release.apk
+            dist_release/SHA256SUMS.txt
+          retention-days: 90
