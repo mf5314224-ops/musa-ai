@@ -60,6 +60,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.unit.sp
+import com.musa.ai.ui.components.MusaCompanionStatusDock
+import com.musa.ai.ui.components.MusaOrbState
 import com.musa.ai.ui.components.MusaTestTags
 import com.musa.ai.ui.theme.MusaColors
 import org.json.JSONObject
@@ -90,7 +92,14 @@ fun ChatScreen(
     signedWebCodec: SignedWebMessageCodec? = null,
     liveStateJson: JSONObject = JSONObject(),
     onToggleWebViewMode: (Boolean) -> Unit = {},
-    onSummarizeUrlInChat: (String) -> Unit = {}
+    onSummarizeUrlInChat: (String) -> Unit = {},
+    // Gemini Batch2 orb: optional, defaults keep existing callers intact.
+    // Caller wires orbAudioLevel from the voice pipeline and
+    // orbReducedMotion from the user setting when available; dock tap
+    // defaults to the real voice entry (onOpenVoice), never a dead click.
+    orbAudioLevel: Float = 0f,
+    orbReducedMotion: Boolean = false,
+    onOrbClick: (() -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     val exportContext = LocalContext.current
@@ -177,6 +186,31 @@ fun ChatScreen(
                 Icon(Icons.Filled.Settings, contentDescription = "الإعدادات")
             }
         }
+
+        // Gemini Batch2: 5-state orb status dock (48dp+ touch, TalkBack
+        // stateDescription inside). LISTENING follows the real voice flag,
+        // THINKING generation, EXECUTING agents/benchmark, ERROR engine.
+        val orbState = when {
+            state.engineError != null -> MusaOrbState.ERROR
+            state.showVoice -> MusaOrbState.LISTENING
+            state.showAgents || state.benchmarkRunning -> MusaOrbState.EXECUTING
+            state.isGenerating -> MusaOrbState.THINKING
+            else -> MusaOrbState.IDLE
+        }
+        MusaCompanionStatusDock(
+            state = orbState,
+            subtitleAr = when (orbState) {
+                MusaOrbState.LISTENING -> "اضغط للتحدث مع موسى"
+                MusaOrbState.THINKING -> "جارٍ توليد الرد"
+                MusaOrbState.EXECUTING -> "الوكلاء يعملون الآن"
+                MusaOrbState.ERROR -> state.engineError ?: "حدث خطأ"
+                MusaOrbState.IDLE -> "اضغط لبدء محادثة صوتية"
+            },
+            audioLevel = orbAudioLevel,
+            onClick = onOrbClick ?: onOpenVoice,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            reducedMotion = orbReducedMotion
+        )
 
         // Messages.
         LazyColumn(
