@@ -189,14 +189,13 @@ dependencies {
     // CI #115: WorkManager 2.10.5 needs compileSdk 35+ (checkDebugAarMetadata
     // failed on 34) — compileSdk raised to 36; targetSdk stays 34.
     implementation("androidx.work:work-runtime-ktx:2.10.5")
-    // Gemini gap-closure f8 (idx21): Shizuku 13.1.5 api+provider for the
-    // AIDL UserService diagnostics (MusaShizukuDiagService, part B).
-    // WARNING (CI #117): 13.1.5 made Shizuku.newProcess private; 13.0.0 was
-    // pinned for ShizukuShell.kt. Parent must confirm no remaining caller
-    // uses Shizuku.newProcess before upload, or revert these two lines to
-    // 13.0.0 (the AIDL diag service itself does not need newProcess).
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Gemini AIDL fix (CI 362): Shizuku pinned to 13.0.0 api+provider.
+    // 13.1.x made Shizuku.newProcess private, which ShizukuShell relies on;
+    // 13.0.0 preserves newProcess and still supports the AIDL UserService
+    // diagnostics (MusaShizukuDiagService). Do not bump to 13.1+ without
+    // replacing ShizukuShell's newProcess usage first (CI guard enforces).
+    implementation("dev.rikka.shizuku:api:13.0.0")
+    implementation("dev.rikka.shizuku:provider:13.0.0")
     // Verdict 3(b): Migration tests run against a real DB.
     testImplementation("androidx.room:room-testing:2.8.5")
     // Phase 3.0 — OkHttp for the Gemini Live WebSocket (full-duplex voice).
