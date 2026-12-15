@@ -117,9 +117,12 @@ interface AgentLedgerDao {
         MacroEntity::class,
         // Fix 1 — conversation persistence (v3). The chat_messages table
         // is added by MIGRATION_2_3; existing rows are preserved.
-        ChatMessageEntity::class
+        ChatMessageEntity::class,
+        // Gemini gap-closure f1: durable offline command queue (v4).
+        // Added by MIGRATION_3_4; existing rows are preserved.
+        OfflineCommandEntity::class
     ],
-    version = 3,
+    version = 4,
     // Verdict 3(c): schema export is ON — the JSON files (app/schemas)
     // let Room validate MIGRATION_2_3 against the real schema.
     exportSchema = true
@@ -131,6 +134,7 @@ abstract class MusaDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun macroDao(): MacroDao
     abstract fun chatMessageDao(): ChatMessageDao
+    abstract fun offlineCommandDao(): OfflineCommandDao
 }
 
 /** Result of recording an intent: the key, and whether it was already done. */
@@ -157,7 +161,9 @@ class AgentLedger(context: Context) {
         // agent_runs / agent_steps / checklist / tips / memory / macros.
         // WARNING: this covers v2 → v3 only; a v1 DB (if one exists on
         // any device) has no 1 → 2 → 3 path and will fail the upgrade.
-        .addMigrations(MIGRATION_2_3)
+        // v4 (Gemini gap-closure f1-f3): MIGRATION_3_4 adds only the
+        // offline_command_queue table (+ indexes); no existing row moves.
+        .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
         .build()
 
     private val dao: AgentLedgerDao = db.agentLedgerDao()
@@ -173,6 +179,9 @@ class AgentLedger(context: Context) {
 
     /** Fix 1 — the conversation-history DAO (chat_messages table). */
     fun chatMessageDao(): ChatMessageDao = db.chatMessageDao()
+
+    /** Gemini gap-closure f1: durable offline-queue DAO (v4). */
+    fun offlineCommandDao(): OfflineCommandDao = db.offlineCommandDao()
 
     /** Id of the most recently completed run, for "save last run as macro". */
     suspend fun lastDoneRunId(): String? = dao.getLastDoneRun()?.runId
