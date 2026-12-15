@@ -30,6 +30,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.musa.ai.pip.MusaPipCompactOverlay
+import com.musa.ai.pip.MusaPipController
 import com.musa.ai.ui.chat.MusaChatScreen
 import com.musa.ai.ui.components.LocalEmulatorSafeMode
 import com.musa.ai.ui.theme.MusaTheme
@@ -127,7 +129,8 @@ class MainActivity : ComponentActivity() {
     // Never auto-enters PiP from any other screen (no setAutoEnterEnabled).
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (liveWindowOpen && !inPip) enterLiveWindowPictureInPicture(this)
+        // Batch4: single PiP entry point; honest false keeps full UI.
+        if (!inPip) MusaPipController.onUserLeaveHint(this, optedIn = liveWindowOpen)
     }
 
     override fun onPictureInPictureModeChanged(
@@ -190,7 +193,7 @@ fun MusaApp() {
                 // navigation is restored automatically when PiP exits
                 // (onPictureInPictureModeChanged sets inPip = false).
                 // Honest label inside the card: still image, not video.
-                PipLiveCard()
+                MusaPipCompactOverlay()
               } else {
               // Nav batch2 #181-#200: swipe back from anywhere on a
               // sub-screen returns to chat (same as system Back above).
