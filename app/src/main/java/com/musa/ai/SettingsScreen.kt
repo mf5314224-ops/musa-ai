@@ -8,6 +8,7 @@ import com.musa.ai.ui.components.blueprintGrid
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -104,6 +105,25 @@ fun SettingsScreen(
     // to the service's active config for the NEXT window.
     var debateWindow by remember {
         mutableStateOf(DebateWindowPreference.load(context))
+    }
+
+    // Gemini gap-closure f15: open-source licenses sub-screen (own
+    // BackHandler inside it returns here, not to chat).
+    var showLicenses by remember { mutableStateOf(false) }
+    if (showLicenses) {
+        OpenSourceLicensesScreen(
+            onBack = { showLicenses = false },
+            onCopyAllNotices = { text ->
+                val clipboard = context.getSystemService(
+                    android.content.ClipboardManager::class.java
+                )
+                clipboard?.setPrimaryClip(
+                    android.content.ClipData.newPlainText("Musa AI licenses", text)
+                )
+            },
+            versionName = versionName
+        )
+        return
     }
 
     Column(
@@ -447,6 +467,31 @@ fun SettingsScreen(
                 singleLine = true
             )
 
+            Divider(modifier = Modifier.padding(vertical = 16.dp))
+            SectionTitle("حول التطبيق")
+            BlueprintGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { showLicenses = true }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "التراخيص مفتوحة المصدر",
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "إشعارات وتراخيص المكونات المستخدمة في التطبيق",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(text = "‹", fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Divider(modifier = Modifier.padding(vertical = 16.dp))
             Text(
                 text = "موسى AI — الإصدار $versionName\nالنموذج يعمل على الجهاز نفسه. لا تُرسل محادثاتك إلى أي خادم إلا إذا فعّلت وضع السحابة بنفسك.",

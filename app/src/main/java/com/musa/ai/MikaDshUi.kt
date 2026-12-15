@@ -35,6 +35,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.musa.ai.data.AgentLedger
+import com.musa.ai.runtime.PersistentOfflineQueueManager
+import com.musa.ai.runtime.SignedWebMessageCodec
+import com.musa.ai.shizuku.ShizukuDiagnosticManager
+import com.musa.ai.ui.components.RemoteHostTokenField
+import com.musa.ai.ui.web.SecureWebSurface
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -106,11 +112,36 @@ fun MikaDshSection(orderText: String) {
     var hostStatus by remember { mutableStateOf("") }
     var streamOn by remember { mutableStateOf(false) }
     var lastEvent by remember { mutableStateOf("") }
-    val offlineQueue = remember { OfflineQueue() }
+    // Gemini gap-closure f1/f4: durable Room queue replaces the in-memory
+    // OfflineQueue. Mutating items park as NEEDS_REAPPROVAL on launch.
+    val queueManager = remember {
+        PersistentOfflineQueueManager(AgentLedger(context).offlineCommandDao())
+    }
     var queueSize by remember { mutableStateOf(0) }
+    var needsReapproval by remember { mutableStateOf(0) }
+    var queuedItems by remember { mutableStateOf<List<com.musa.ai.data.OfflineCommandEntity>>(emptyList()) }
+    // Gemini gap-closure f20/f21: token vault (Keystore AES-GCM via
+    // SecureKeyStore); token reaches the client only as Bearer header.
+    val tokenVault = remember { RemoteTokenVault(context) }
+    var tokenSaved by remember { mutableStateOf(false) }
+    val hostId = state.hostAddr.trim().ifBlank { "default" }
+    LaunchedEffect(hostId) { tokenSaved = tokenVault.hasToken(hostId) }
+    LaunchedEffect(queueManager) {
+        queueManager.sanitizeOnAppLaunch()
+        launch { queueManager.pendingCount.collect { queueSize = it } }
+        launch {
+            queueManager.queueItems.collect { items ->
+                queuedItems = items
+                needsReapproval = items.count { it.status == "NEEDS_REAPPROVAL" }
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
-    val hostClient = remember(state.hostAddr) {
-        RemoteHostClient(GeminiLiveWire.hostBaseUrl(state.hostAddr))
+    val hostClient = remember(state.hostAddr, tokenSaved) {
+        RemoteHostClient(
+            GeminiLiveWire.hostBaseUrl(state.hostAddr),
+            token = tokenVault.tokenForClient(hostId)
+        )
     }
     DisposableEffect(hostClient) { onDispose { hostClient.stopStream() } }
     // Editing the address swaps the client (old stream stopped above);
@@ -131,12 +162,21 @@ fun MikaDshSection(orderText: String) {
             result.fold(
                 onSuccess = { hostStatus = "رد المضيف: ${ReplayExport.redact(it).take(200)}" },
                 onFailure = { e ->
-                    hostStatus = "فشل المضيف: ${e.message ?: "خطأ غير معروف"}"
-                    if (mutating) {
-                        // Keep the order for an explicit retry; never auto-resend.
-                        offlineQueue.enqueue(
-                            OfflineQueue.Item(RemoteProtocol.idempotencyKey(), command, orderText.trim()))
-                        queueSize = offlineQueue.size()
+                    hostStatus = "فشل المضيف: ${tokenVault.redactIfPresent(hostId, e.message ?: "خطأ غير معروف")}"
+                    // Durable queue (f4): same Idempotency-Key on retry;
+                    // mutating never auto-resends, needs fresh approval.
+                    val payloadJson = if (mutating)
+                        JSONObject().put("order", orderText.trim()).toString() else "{}"
+                    queueManager.enqueue(
+                        hostId = hostId, sessionId = "agents-screen",
+                        commandType = command, payloadJson = payloadJson,
+                        isMutating = mutating,
+                        approvalToken = if (mutating && hostApproved) "session-approved" else null,
+                        idempotencyKey = RemoteProtocol.idempotencyKey()
+                    ).onSuccess {
+                        hostStatus += " — اتحفظ في الطابور الدائم لإعادة المحاولة"
+                    }.onFailure { qe ->
+                        hostStatus += " — الطابور رفض الحفظ: ${qe.message}"
                     }
                 }
             )
@@ -208,6 +248,18 @@ fun MikaDshSection(orderText: String) {
                 else "اكتب الاسم والعنوان عشان يبقى المضيف صالح",
                 fontSize = 13.sp
             )
+            // Gemini gap-closure f21: masked token field, clears on save.
+            RemoteHostTokenField(
+                hasSavedToken = tokenSaved,
+                onSaveToken = { raw ->
+                    tokenVault.saveToken(hostId, raw); tokenSaved = true
+                    hostStatus = "اتحفظ رمز المضيف مشفّرًا"
+                },
+                onDeleteToken = {
+                    tokenVault.deleteToken(hostId); tokenSaved = false
+                    hostStatus = "اتمسح رمز المضيف"
+                }
+            )
             // Live remote host (Gemini H009-H014): real SSE + POST client.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = hostApproved, onCheckedChange = { hostApproved = it })
@@ -238,20 +290,41 @@ fun MikaDshSection(orderText: String) {
                 }) { Text(if (streamOn) "إيقاف البث" else "بدء بث الأحداث") }
             }
             if (queueSize > 0) {
+                Text(
+                    "الطابور الدائم: $queueSize أمر" +
+                        if (needsReapproval > 0) " — منها $needsReapproval محتاج موافقة جديدة" else "",
+                    fontSize = 12.sp
+                )
                 OutlinedButton(onClick = {
                     if (hostBusy) return@OutlinedButton
                     hostBusy = true
                     scope.launch {
                         var sent = 0
-                        for (item in offlineQueue.drain()) {
-                            val r = hostClient.send(item.command,
-                                JSONObject().put("order", item.payload), approved = hostApproved)
-                            if (r.isSuccess) sent++
-                            else offlineQueue.enqueue(item) // same key: dedupe keeps one copy
+                        // Read-only flush is safe; mutating only with the
+                        // session approval checkbox freshly checked (f4).
+                        val sender: suspend (com.musa.ai.data.OfflineCommandEntity) -> Result<Unit> = { item ->
+                            val payload = runCatching { JSONObject(item.payloadJson) }
+                                .getOrElse { JSONObject().put("order", item.payloadJson) }
+                            hostClient.send(item.commandType, payload,
+                                approved = hostApproved,
+                                idempotencyKey = item.idempotencyKey)
+                                .map { }
                         }
-                        queueSize = offlineQueue.size()
+                        queueManager.flushSafeReadOnly(hostId, sender)
+                            .onSuccess { sent += it }
+                        if (hostApproved) {
+                            queuedItems
+                                .filter { it.riskLevel == "MUTATING" && it.status != "SENT" }
+                                .forEach { item ->
+                                    queueManager.reapproveAndExecuteMutating(
+                                        item.id, "session-approved", sender)
+                                        .onSuccess { sent++ }
+                                }
+                        }
                         hostBusy = false
-                        hostStatus = "الطابور: اتبعت $sent، فاضل $queueSize"
+                        hostStatus = "الطابور: اتبعت $sent" +
+                            if (!hostApproved && needsReapproval > 0)
+                                " — المغيّرة مستنية موافقتك في الجلسة دي" else ""
                     }
                 }, enabled = !hostBusy) { Text("إعادة إرسال الطابور ($queueSize)") }
             }
@@ -277,12 +350,34 @@ fun MikaDshSection(orderText: String) {
             }
             Text("المحادثة محفوظة عند التبديل", fontSize = 12.sp)
             if (state.surface == UiSurface.WEB) {
-                // WebBridge gate (Gemini H015-H016); no WebView surface yet.
-                Text(
-                    "جسر الويب: أصول HTTPS بس، ورسائل مسموحة: " +
-                        WebBridge.allowedTypes.joinToString("، "),
-                    fontSize = 12.sp
-                )
+                // Gemini gap-closure f5/f6: real SecureWebSurface, HTTPS
+                // allowlist = the configured remote host origin only,
+                // WebMessagePort + HMAC codec, zero JS interface.
+                // Switching back keeps order/state/conversation intact.
+                val baseUrl = GeminiLiveWire.hostBaseUrl(state.hostAddr)
+                val origin = SignedWebMessageCodec.canonicalOrigin(baseUrl)
+                if (origin == null) {
+                    Text(
+                        "اكتب عنوان مضيف HTTPS صالح الأول عشان سطح الويب يفتح " +
+                            "(رسائل مسموحة: ${WebBridge.allowedTypes.joinToString("، ")})",
+                        fontSize = 12.sp
+                    )
+                } else {
+                    val codec = remember(origin) {
+                        SignedWebMessageCodec(allowedHttpsOrigins = setOf(origin))
+                    }
+                    SecureWebSurface(
+                        initialUrl = baseUrl,
+                        trustedHostOrigin = origin,
+                        codec = codec,
+                        liveStateJson = JSONObject()
+                            .put("surface", "web")
+                            .put("host", state.hostName.trim()),
+                        onSwitchBackToNative = { update(state.copy(surface = UiSurface.NATIVE)) },
+                        onSummarizeUrlInChat = { url -> notice = "رابط للتلخيص في المحادثة: $url" },
+                        modifier = Modifier.fillMaxWidth().height(420.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
 
@@ -328,11 +423,31 @@ fun MikaDshSection(orderText: String) {
                     notice = GeminiLiveWire.pipFallbackLabel()
                 }
             }) { Text("فتح نافذة PiP حقيقية") }
-            Text(
-                ShizukuCore.unavailableLabel() +
-                    " (فحوصات قراءة فقط: ${ShizukuCore.allowedChecks.joinToString("، ")})",
-                fontSize = 12.sp
-            )
+            // Gemini gap-closure f11-f13: real Shizuku diagnostic manager
+            // (4 read-only allowlisted checks) with honest local fallback.
+            val shizukuManager = remember { ShizukuDiagnosticManager(context) }
+            var shizukuStatus by remember { mutableStateOf(shizukuManager.refreshStatus()) }
+            var shizukuOutput by remember { mutableStateOf("") }
+            Text(shizukuStatus.labelAr, fontSize = 12.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { shizukuStatus = shizukuManager.refreshStatus() }) {
+                    Text("فحص حالة Shizuku")
+                }
+                OutlinedButton(onClick = {
+                    shizukuOutput = shizukuManager.requestPermission()
+                        .fold({ it }, { it.message ?: "اترفض الطلب" })
+                    shizukuStatus = shizukuManager.refreshStatus()
+                }) { Text("طلب إذن Shizuku") }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        shizukuOutput = shizukuManager
+                            .runDiagnosticWithFallback("meminfo")
+                            .fold({ it.take(400) }, { it.message ?: "فشل التشخيص" })
+                        shizukuStatus = shizukuManager.refreshStatus()
+                    }
+                }) { Text("تشغيل تشخيص قراءة فقط") }
+            }
+            if (shizukuOutput.isNotEmpty()) Text(shizukuOutput, fontSize = 12.sp)
             Spacer(Modifier.height(10.dp))
 
             // Message channel: nothing is allowed without explicit approval.

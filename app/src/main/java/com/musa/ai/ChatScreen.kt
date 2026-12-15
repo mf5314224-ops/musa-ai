@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,6 +61,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.unit.sp
 import com.musa.ai.ui.components.MusaTestTags
+import com.musa.ai.ui.theme.MusaColors
+import org.json.JSONObject
+import com.musa.ai.runtime.SignedWebMessageCodec
+import com.musa.ai.ui.web.SecureWebSurface
 
 @Composable
 fun ChatScreen(
@@ -71,7 +76,21 @@ fun ChatScreen(
     onOpenMemory: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
     onOpenDashboard: () -> Unit = {},
-    onCorrect: (Long, String) -> Unit = { _, _ -> }
+    onCorrect: (Long, String) -> Unit = { _, _ -> },
+    // Gemini gap-closure f7 (keep-list-composed): all optional with
+    // defaults, so existing callers/screenshots are unchanged. Parent
+    // wires these from the remote-host state when enabling web mode.
+    // Adaptations vs Gemini snippet: no haze dep (hazeSource dropped),
+    // no ChatMessageList/uiState.isWebViewMode/container/viewModel
+    // members in the real code — the inline LazyColumn below IS the
+    // kept list, and callbacks are plain lambdas.
+    isWebViewMode: Boolean = false,
+    browserUrl: String = "",
+    trustedHostOrigin: String? = null,
+    signedWebCodec: SignedWebMessageCodec? = null,
+    liveStateJson: JSONObject = JSONObject(),
+    onToggleWebViewMode: (Boolean) -> Unit = {},
+    onSummarizeUrlInChat: (String) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     val exportContext = LocalContext.current
@@ -84,6 +103,9 @@ fun ChatScreen(
             listState.animateScrollToItem(state.messages.size - 1)
         }
     }
+    // f7: chat tree (listState, draft input, streaming) stays composed
+    // while the web surface overlays it — nothing is disposed on toggle.
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize().blueprintGrid()) {
         // Top bar: app name + on-device / cloud badge + actions.
         Row(
@@ -238,6 +260,45 @@ fun ChatScreen(
                 )
             }
         }
+    }
+    if (isWebViewMode) {
+        val codec = signedWebCodec
+        if (codec != null) {
+            SecureWebSurface(
+                initialUrl = browserUrl,
+                trustedHostOrigin = trustedHostOrigin,
+                codec = codec,
+                liveStateJson = liveStateJson,
+                onSwitchBackToNative = { onToggleWebViewMode(false) },
+                onSummarizeUrlInChat = { u ->
+                    onToggleWebViewMode(false)
+                    onSummarizeUrlInChat(u)
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MusaColors.Obsidian)
+                    .statusBarsPadding()
+                    .padding(top = 74.dp, bottom = 92.dp)
+            )
+        } else {
+            // Honest fallback, never a dead trap: web mode requested but
+            // no signed codec was wired yet.
+            Column(
+                modifier = Modifier.fillMaxSize().background(MusaColors.Obsidian).padding(16.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "سطح الويب غير مهيأ بعد (لا قناة موقّعة).",
+                    color = MusaColors.TextPrimaryDark
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                TextButton(onClick = { onToggleWebViewMode(false) }) {
+                    Text(text = "رجوع للمحادثة", color = MusaAccent)
+                }
+            }
+        }
+    }
     }
 }
 

@@ -103,7 +103,8 @@ class RemoteHostClient(private val baseUrl: String, private val token: String = 
         return c
     }
 
-    suspend fun send(command: String, payload: JSONObject, approved: Boolean): Result<String> {
+    suspend fun send(command: String, payload: JSONObject, approved: Boolean,
+                     idempotencyKey: String = RemoteProtocol.idempotencyKey()): Result<String> {
         if (!McpRpc.urlAllowed(baseUrl))
             return Result.failure(SecurityException("رابط المضيف غير آمن (HTTPS فقط)"))
         if (RemoteProtocol.needsApproval(command) && !approved)
@@ -115,7 +116,7 @@ class RemoteHostClient(private val baseUrl: String, private val token: String = 
             val c = open("/v2/control", "POST").apply {
                 doOutput = true; readTimeout = 30_000
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Idempotency-Key", RemoteProtocol.idempotencyKey())
+                setRequestProperty("Idempotency-Key", idempotencyKey)
             }
             try {
                 c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -246,7 +247,7 @@ object PipCore {
 
 /** Read-only Shizuku diagnostics allowlist; absent Shizuku = honest fallback, never shell. */
 object ShizukuCore {
-    val allowedChecks = listOf("battery", "foregroundApp", "displaySize", "uptime")
+    val allowedChecks = listOf("meminfo", "gfxinfo", "accessibility_state", "display_metrics")
     fun allowed(check: String): Boolean = check in allowedChecks
     fun unavailableLabel(): String = "Shizuku غير متاح — التشخيص الأساسي شغال من غيره"
 }
