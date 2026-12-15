@@ -256,11 +256,11 @@ fun MusaApp() {
                             downloadableModels = ModelCatalog.ALL.map { m -> DownloadableModelEntry(m.id, m.displayName, "نموذج يعمل على هاتفك", "", if (m.id in ui.downloadedIds) ModelDownloadStatus.DOWNLOADED else if (m.id==ui.downloadingModelId) ModelDownloadStatus.DOWNLOADING else ModelDownloadStatus.NOT_DOWNLOADED) },
                             isPhoneControlEnabled = phoneControl, phoneControlLevel = phoneLevel,
                             appearanceMode = appearance,
-                            onDownloadModel = { vm.downloadModel(it) }, onActivateDownloadedModel = { vm.selectModel(it) },
-                            onDeleteDownloadedModel = { vm.deleteModel(it) },
+                            onDownloadModel = { id -> ModelCatalog.ALL.firstOrNull { it.id == id }?.let { vm.downloadModel(it) } }, onActivateDownloadedModel = { id -> ModelCatalog.ALL.firstOrNull { it.id == id }?.let { vm.selectModel(it) } },
+                            onDeleteDownloadedModel = { id -> ModelCatalog.ALL.firstOrNull { it.id == id }?.let { vm.deleteModel(it) } },
                             onTogglePhoneControl = { phoneControl = it },
                             onSelectPhoneControlLevel = { phoneLevel = it },
-                            onSelectAppearanceMode = { appearance = it; vm.setDarkMode(it == AppAppearanceMode.DARK) }
+                            onSelectAppearanceMode = { appearance = it; vm.setDarkMode(if (it == AppAppearanceMode.DARK) DarkModePreference.DARK else DarkModePreference.LIGHT) }
                         )
                         ui.downloadedIds.isEmpty() && !ui.cloudEnabled && !ui.hasEnteredChat ->
                             DownloadScreen(models = ModelCatalog.ALL, downloadedIds = ui.downloadedIds, downloadState = ui.downloadState, downloadingModelId = ui.downloadingModelId, resumedBytes = ui.resumedBytes, onDownload = { vm.downloadModel(it) }, onCancelDownload = { vm.cancelDownload() }, onOpenSettings = { vm.toggleSettings(true) })
