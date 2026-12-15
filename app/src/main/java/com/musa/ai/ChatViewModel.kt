@@ -11,6 +11,10 @@ import com.musa.ai.agent.AgentFiveToolsProofRunner
 import com.musa.ai.agent.AgentToolInvocation
 import com.musa.ai.agent.GuardedAgentToolExecutor
 import com.musa.ai.agent.GuardedExecutionResult
+import com.musa.ai.agent.DeviceControlAction
+import com.musa.ai.agent.GuardedAgentRunnerBridge
+import com.musa.ai.agent.RunnerStepCommand
+import com.musa.ai.agent.RunnerStepOutcome
 import com.musa.ai.agent.FiveToolsProofMatrixReport
 import com.musa.ai.agent.ToolCallRequest
 import com.musa.ai.agent.ToolExecutorPort
@@ -350,6 +354,44 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun attachGuardedToolExecutor(executor: GuardedAgentToolExecutor) {
         guardedToolExecutor = executor
+    }
+
+    // Batch7: unified execution gate for Accessibility/device actions
+    // and runner steps. MainActivity injects the shared bridge (same
+    // coordinator/sheet as the tool gate). Device actions have no
+    // other entry point in this ViewModel: anything that wants to tap,
+    // type, swipe, launch, or run a device command must come through
+    // executeGuardedDeviceAction, where MUTATING / EXTERNAL_COMM /
+    // DESTRUCTIVE suspend on the approval sheet and a denial halts
+    // (shouldHaltLoop) with no automatic retry. Until attached, this
+    // fails closed instead of touching the device raw.
+    @Volatile
+    private var guardedAgentRunnerBridge: GuardedAgentRunnerBridge? = null
+
+    fun attachGuardedAgentRunnerBridge(bridge: GuardedAgentRunnerBridge) {
+        guardedAgentRunnerBridge = bridge
+    }
+
+    suspend fun executeGuardedDeviceAction(
+        taskId: String,
+        action: DeviceControlAction,
+        summaryAr: String? = null
+    ): RunnerStepOutcome {
+        val bridge = guardedAgentRunnerBridge
+            ?: return RunnerStepOutcome(
+                succeeded = false,
+                riskTier = com.musa.ai.agent.ActionRiskTier.MUTATING,
+                requiredApproval = true,
+                outputOrReason = "بوابة الموافقة الموحدة غير مربوطة بعد — تم إيقاف التنفيذ احترازيًا.",
+                shouldHaltLoop = true
+            )
+        return bridge.executeStep(
+            RunnerStepCommand.DeviceStep(
+                taskId = taskId,
+                action = action,
+                summaryAr = summaryAr
+            )
+        )
     }
 
     private fun guardedProofExecutor(): ToolExecutorPort {

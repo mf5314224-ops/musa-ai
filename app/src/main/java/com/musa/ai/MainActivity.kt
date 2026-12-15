@@ -44,6 +44,9 @@ import com.musa.ai.ui.pip.MusaPipSurface
 import com.musa.ai.ui.chat.MusaChatScreen
 import com.musa.ai.agent.AgentApprovalCoordinator
 import com.musa.ai.agent.GuardedAgentToolExecutor
+import com.musa.ai.agent.GuardedAgentRunnerBridge
+import com.musa.ai.accessibility.GuardedAccessibilityExecutor
+import com.musa.ai.accessibility.MusaAccessibilityDriverAdapter
 import com.musa.ai.ui.benchmark.BenchmarkDashboardStore
 import com.musa.ai.ui.benchmark.MusaBenchmarkRoute
 import com.musa.ai.core.security.KeystoreApprovalTokenCipher
@@ -214,6 +217,18 @@ fun MusaApp() {
     val guardedToolExecutor = remember(approvalCoordinator) {
         GuardedAgentToolExecutor(approvalCoordinator)
     }
+    // Batch7: unified gate — Accessibility/device actions and runner
+    // steps share the same approval sheet + one-time token. No
+    // AppContainer exists, so shared instances live here (remember);
+    // the driver adapts the existing control.MusaAccessibilityService.
+    val guardedAccessibilityExecutor = remember(guardedToolExecutor) {
+        GuardedAccessibilityExecutor(guardedToolExecutor) {
+            MusaAccessibilityDriverAdapter()
+        }
+    }
+    val guardedAgentRunnerBridge = remember(guardedToolExecutor, guardedAccessibilityExecutor) {
+        GuardedAgentRunnerBridge(guardedToolExecutor, guardedAccessibilityExecutor)
+    }
     val benchmarkDashboardStore = remember {
         BenchmarkDashboardStore(
             defaultReportsDir = java.io.File(
@@ -223,8 +238,9 @@ fun MusaApp() {
         )
     }
     var showBenchmarkRoute by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(vm, guardedToolExecutor) {
+    LaunchedEffect(vm, guardedToolExecutor, guardedAgentRunnerBridge) {
         vm.attachGuardedToolExecutor(guardedToolExecutor)
+        vm.attachGuardedAgentRunnerBridge(guardedAgentRunnerBridge)
     }
     val pendingApproval by approvalCoordinator.pendingRequest.collectAsState()
     val securityAudit by vm.securityAudit.collectAsState()
