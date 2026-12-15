@@ -187,7 +187,9 @@ class FairBenchmarkLogger(
             .put("event", event)
             .put("ts_ms", System.currentTimeMillis())
         fields.forEach { (k, v) ->
-            val safeVal = if (v is String) GeminiSecurity.redact(v) else v
+            val safeVal = if (v is String) GeminiSecurity.redact(v)
+                .replace(Regex("(?i)Bearer\\s+\\S+"), "Bearer •••")
+                .replace(Regex("(?i)(secret|token)[_-][A-Za-z0-9_-]+"), "$1_•••") else v
             obj.put(k, safeVal)
         }
         sink.emit(LOG_TAG, obj.toString())
