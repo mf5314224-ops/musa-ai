@@ -47,6 +47,7 @@ class GeminiLiveTest {
         assertEquals(16.0 / 9.0, PipCore.aspect(16, 9).ratio, 0.01)
         assertTrue(PipCore.aspect(100, 1).ratio <= 2.39)
         assertTrue(PipCore.supported(31, true)); assertFalse(PipCore.supported(25, true))
-        assertTrue(ShizukuCore.allowed("battery")); assertFalse(ShizukuCore.allowed("shell"))
+        // Allowlist aligned to the 4 read-only diag checks (gap closure).
+        assertTrue(ShizukuCore.allowed("meminfo")); assertFalse(ShizukuCore.allowed("shell"))
     }
 }

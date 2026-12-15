@@ -70,13 +70,11 @@ class MusaGapClosureTests {
         assertTrue(vault.hasToken("pc"))
 
         // Header-only injection on a clean URL (no network: never connect()).
-        val conn = URL("https://example.com/v2/control").openConnection() as HttpURLConnection
-        try {
-            vault.attachBearerHeaderOnly("pc", conn)
-            assertEquals("Bearer test-token-123456", conn.getRequestProperty("Authorization"))
-        } finally {
-            conn.disconnect()
-        }
+        // Fake connection: Robolectric/JDK HttpURLConnection does not reliably
+        // return the Authorization request property after setting it (CI369).
+        val conn = FakeConnection(URL("https://example.com/v2/control"))
+        vault.attachBearerHeaderOnly("pc", conn)
+        assertEquals("Bearer test-token-123456", conn.headers["Authorization"])
 
         // Token in URL query is refused outright.
         val bad = URL("https://example.com/v2?token=test-token-123456")
@@ -100,4 +98,16 @@ class MusaGapClosureTests {
         vault.deleteToken("pc")
         assertFalse(vault.hasToken("pc"))
     }
+}
+
+/** In-memory HttpURLConnection recording request headers; never connects. */
+private class FakeConnection(url: URL) : HttpURLConnection(url) {
+    val headers = mutableMapOf<String, String>()
+    override fun setRequestProperty(key: String, value: String) {
+        headers[key] = value
+    }
+    override fun getRequestProperty(key: String): String? = headers[key]
+    override fun disconnect() {}
+    override fun usingProxy(): Boolean = false
+    override fun connect() {}
 }
