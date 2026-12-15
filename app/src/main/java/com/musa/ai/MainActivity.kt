@@ -148,6 +148,9 @@ class MainActivity : ComponentActivity() {
 fun MusaApp() {
     val vm: ChatViewModel = viewModel()
     val ui by vm.ui.collectAsState()
+    // Batch3: five-tools proof + security/accessibility audit state.
+    val fiveToolsProof by vm.fiveToolsProof.collectAsState()
+    val securityAudit by vm.securityAudit.collectAsState()
     // PiP state lives on the activity (onUserLeaveHint /
     // onPictureInPictureModeChanged cannot read composable state).
     val activity = LocalContext.current as? MainActivity
@@ -221,7 +224,9 @@ fun MusaApp() {
                         onBack = { vm.toggleDashboard(false) },
                         onRunBenchmark = { vm.runBenchmark() },
                         // C-038 — advanced performance section input.
-                        recentTraces = ui.recentTraces
+                        recentTraces = ui.recentTraces,
+                        fiveToolsProof = fiveToolsProof,
+                        onRunFiveToolsE2eProof = { vm.onRunFiveToolsE2eProof() }
                     )
                     ui.showAgents -> AgentsScreen(
                         onBack = { vm.toggleAgents(false) }
@@ -267,7 +272,11 @@ fun MusaApp() {
                         onHfTokenChange = { vm.setHfToken(it) },
                         onDarkModeChange = { vm.setDarkMode(it) },
                         onThemePresetChange = { vm.setThemePreset(it) },
-                        onControlTierChange = { vm.setControlTier(it) }
+                        onControlTierChange = { vm.setControlTier(it) },
+                        securityAudit = securityAudit,
+                        onRunSecurityAndAccessibilityAudit = {
+                            vm.onRunSecurityAndAccessibilityAudit()
+                        }
                     )
                     // C-047 (ChatGPT §4) — the third leg: once the user
                     // has entered the chat, a deleted last model must

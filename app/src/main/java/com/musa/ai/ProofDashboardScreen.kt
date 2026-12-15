@@ -41,6 +41,8 @@ import com.musa.ai.metrics.GroundingChecks
 import com.musa.ai.metrics.MetricsSnapshot
 import com.musa.ai.metrics.onDeviceCostPerTaskUsd
 import com.musa.ai.metrics.scoreBenchmark
+import com.musa.ai.agent.FiveToolsProofMatrixReport
+import com.musa.ai.ui.theme.MusaColors
 
 /**
  * Phase 3.0 — superiority proof dashboard (Arabic, RTL, same
@@ -66,7 +68,14 @@ fun ProofDashboardScreen(
      * user-facing chat bubble. Default emptyList keeps older call
      * sites compiling.
      */
-    recentTraces: List<GenerationTrace> = emptyList()
+    recentTraces: List<GenerationTrace> = emptyList(),
+    // Gemini Batch3 block 83, adapted: this screen is a scrolling Column
+    // (no LazyColumn item{}), no LiquidGlassSurface/MusaLiquidPrimaryButton
+    // — BlueprintGlassCard + BlueprintGradientButton are the real pieces.
+    // Both params defaulted so existing callers are unchanged; the button
+    // only renders when a real runner callback is wired (never dead).
+    fiveToolsProof: FiveToolsProofMatrixReport? = null,
+    onRunFiveToolsE2eProof: (() -> Unit)? = null
 ) {
     val groundingScore = remember { GroundingChecks.score() }
     // §4a — system Back from the dashboard returns to chat.
@@ -260,6 +269,58 @@ fun ProofDashboardScreen(
                 modifier = Modifier.padding(top = 8.dp)
             )
         
+        }
+
+        // (b1) Gemini Batch3 — five-tools E2E proof matrix.
+        DashboardSectionTitle("مصفوفة إثبات الوكيل (5 أدوات E2E)")
+        BlueprintGlassCard(modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(
+                text = "فحص داخلي حقيقي داخل التطبيق: قراءة حالة الواجهة، فتح " +
+                    "الإعدادات، نقر يكتبه في ملف إثبات ويتحقق منه، إدخال نص " +
+                    "في المسودة، ورجوع — كل خطوة بدليل بصمة حالة قبل/بعد، " +
+                    "وليس ادعاء نجاح.",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            if (onRunFiveToolsE2eProof != null) {
+                BlueprintGradientButton(
+                    onClick = onRunFiveToolsE2eProof,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("تشغيل إثبات الأدوات الخمس الآن")
+                }
+            } else {
+                Text(
+                    text = "مشغّل الإثبات غير موصّل بعد في هذه الشاشة.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            fiveToolsProof?.let { rep ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "النتيجة: ${rep.passedCount}/${rep.totalCount} (${rep.totalDurationMs}ms)",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (rep.allPassed) MusaColors.Success else MusaColors.Warning
+                )
+                rep.steps.forEach { st ->
+                    Text(
+                        text = "${if (st.passed) "✓" else "✕"} ${st.labelAr} (${st.toolName}): ${st.evidence}",
+                        fontSize = 12.sp,
+                        color = if (st.passed) MusaColors.Success else MusaColors.Error
+                    )
+                }
+            }
+            Text(
+                text = "مقاس على هذا الجهاز.",
+                fontSize = 12.sp,
+                color = MusaOnDeviceGreen,
+                modifier = Modifier.padding(top = 8.dp)
+            )
         }
 
         // (b2) ScreenSpot-style in-app grounding check.

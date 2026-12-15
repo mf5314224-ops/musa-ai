@@ -60,7 +60,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import com.musa.ai.ui.components.MusaCompanionStatusDock
+import com.musa.ai.ui.components.ResponseContractParser
+import com.musa.ai.ui.components.StructuredResponseContractCard
 import com.musa.ai.ui.components.MusaOrbState
 import com.musa.ai.ui.components.MusaTestTags
 import com.musa.ai.ui.theme.MusaColors
@@ -354,9 +358,18 @@ fun ChatScreen(
 @Composable
 fun MessageBubble(
     message: ChatMessage,
-    onCorrect: ((Long, String) -> Unit)? = null
+    onCorrect: ((Long, String) -> Unit)? = null,
+    // Gemini Batch3 blocks 76/77, adapted: no RichMarkdownContent /
+    // cleanMarkdown / onCopyCode in the real screen — the contract is
+    // parsed from the assistant message text itself, and copying falls
+    // back to the real clipboard when no callback is wired.
+    onCopyCode: ((String) -> Unit)? = null
 ) {
     val isUser = message.role == Role.USER
+    val clipboard = LocalClipboardManager.current
+    val parsedContract = remember(message.text, isUser) {
+        if (isUser) null else ResponseContractParser.parseOrNull(message.text)
+    }
     var correcting by remember { mutableStateOf(false) }
     var correctionText by remember { mutableStateOf("") }
     Row(
@@ -371,11 +384,22 @@ fun MessageBubble(
             modifier = Modifier.fillMaxWidth(0.85f)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = message.text.ifBlank { "…" },
-                    fontSize = 16.sp,
-                    color = if (isUser) Color.White else MusaPrimary
-                )
+                if (parsedContract != null) {
+                    StructuredResponseContractCard(
+                        contract = parsedContract,
+                        onCopyEvidence = { evidence ->
+                            if (onCopyCode != null) onCopyCode(evidence)
+                            else clipboard.setText(AnnotatedString(evidence))
+                        }
+                    )
+                } else {
+                    // Existing plain-text rendering, unchanged.
+                    Text(
+                        text = message.text.ifBlank { "…" },
+                        fontSize = 16.sp,
+                        color = if (isUser) Color.White else MusaPrimary
+                    )
+                }
                 if (!isUser && message.stats != null && !message.isStreaming) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(

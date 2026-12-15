@@ -49,6 +49,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.musa.ai.cloud.CloudProvider
+import com.musa.ai.core.security.AuditSeverity
+import com.musa.ai.core.security.SecurityAuditReport
+import com.musa.ai.ui.theme.MusaColors
 import com.musa.ai.debate.DebateWindowDurationSection
 import com.musa.ai.debate.DebateWindowPreference
 
@@ -75,7 +78,13 @@ fun SettingsScreen(
     // Fix 4 — dark-mode preference (default {} keeps test call sites compiling).
     onDarkModeChange: (DarkModePreference) -> Unit = {},
     onThemePresetChange: (MusaThemePreset) -> Unit = {},
-    onControlTierChange: (PhoneControlTier) -> Unit = {}
+    onControlTierChange: (PhoneControlTier) -> Unit = {},
+    // Gemini Batch3, adapted: no MusaLiquidGlassCard in the real code —
+    // LiquidGlassCard (DesignSystem.kt, same package) is the real card.
+    // Both params defaulted so existing callers are unchanged; the audit
+    // button only renders when a real callback is wired (never dead).
+    securityAudit: SecurityAuditReport? = null,
+    onRunSecurityAndAccessibilityAudit: (() -> Unit)? = null
 ) {
     var geminiKeyDraft by remember(state.geminiKey) { mutableStateOf(state.geminiKey) }
     var openRouterKeyDraft by remember(state.openRouterKey) { mutableStateOf(state.openRouterKey) }
@@ -393,6 +402,84 @@ fun SettingsScreen(
                 text = "اضغط مطولاً — إيقاف قناة التحكم",
                 onConfirmed = { ControlChannelService.stop(context) }
             )
+
+            Divider(modifier = Modifier.padding(vertical = 16.dp))
+            SectionTitle("الأمان وإمكانية الوصول")
+            LiquidGlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "فحص محلي: خلو السجلات من الأسرار، تشفير رموز الموافقة، " +
+                            "TLS، تباين WCAG AA، وهدف لمس 48dp على الأقل.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (onRunSecurityAndAccessibilityAudit != null) {
+                        BlueprintGradientButton(
+                            onClick = onRunSecurityAndAccessibilityAudit,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("تشغيل مسح الأمان وإمكانية الوصول")
+                        }
+                    } else {
+                        Text(
+                            text = "مشغّل المسح غير موصّل بعد في هذه الشاشة.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    securityAudit?.let { report ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "PASS=${report.passedCount} • WARN=${report.warnCount} • FAIL=${report.failCount}",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (report.failCount == 0) {
+                                MusaColors.Success
+                            } else {
+                                MusaColors.Error
+                            }
+                        )
+                        report.checks.forEach { check ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = when (check.severity) {
+                                        AuditSeverity.PASS -> "✓ PASS"
+                                        AuditSeverity.WARN -> "! WARN"
+                                        AuditSeverity.FAIL -> "✕ FAIL"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = when (check.severity) {
+                                        AuditSeverity.PASS -> MusaColors.Success
+                                        AuditSeverity.WARN -> MusaColors.Warning
+                                        AuditSeverity.FAIL -> MusaColors.Error
+                                    },
+                                    modifier = Modifier.width(72.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = check.titleAr,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = check.detailAr,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             Divider(modifier = Modifier.padding(vertical = 16.dp))
             SectionTitle("النماذج السحابية المجانية (اختياري)")
