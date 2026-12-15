@@ -170,10 +170,22 @@ fun MusaHomeScreen(
     onOpenSubscription: () -> Unit = {},
     onMicClick: () -> Unit = {},
     onVoiceModeClick: () -> Unit = {},
+    externalDraft: String? = null,
+    onExternalDraftChange: ((String) -> Unit)? = null,
+    statusNotice: String? = null,
+    activeProjectName: String? = null,
+    pendingAttachments: List<PendingAttachment> = emptyList(),
+    onRemoveAttachment: (String) -> Unit = {},
+    onAttachImageClick: (() -> Unit)? = null,
+    onAttachFileClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = rememberHomeColors(uiState.appearanceMode)
-    var draft by rememberSaveable { mutableStateOf("") }
+    var localDraft by rememberSaveable { mutableStateOf("") }
+    val draft = externalDraft ?: localDraft
+    val setDraft: (String) -> Unit = { value ->
+        if (onExternalDraftChange != null) onExternalDraftChange(value) else localDraft = value
+    }
     var drawerSearchQuery by rememberSaveable { mutableStateOf("") }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
 
@@ -181,11 +193,7 @@ fun MusaHomeScreen(
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val displayedMessages = if (uiState.isAgentModeEnabled) {
-        uiState.messages.filter { it.isAgentTask }
-    } else {
-        uiState.messages
-    }
+    val displayedMessages = uiState.messages
 
     LaunchedEffect(displayedMessages.size, uiState.isAgentModeEnabled) {
         if (displayedMessages.isNotEmpty()) {
@@ -339,12 +347,64 @@ fun MusaHomeScreen(
                         )
                     }
 
+
+                    if (statusNotice != null || activeProjectName != null || pendingAttachments.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                                .testTag("musa-home-status-strip"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (activeProjectName != null) {
+                                Text(
+                                    text = "المشروع النشط: $activeProjectName",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accent
+                                )
+                            }
+                            pendingAttachments.forEach { attachment ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = (if (attachment.isImage) "صورة مرفقة: " else "ملف مرفق: ") + attachment.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "إزالة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.danger,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onRemoveAttachment(attachment.id) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("musa-remove-attachment-${attachment.id}")
+                                    )
+                                }
+                            }
+                            if (statusNotice != null) {
+                                Text(
+                                    text = statusNotice,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.testTag("musa-home-status-notice")
+                                )
+                            }
+                        }
+                    }
                     // مربع الرسالة السفلي النظيف بدون شريط الأيقونات الأربع: زائد + كتابة + ميكروفون + دردشة صوتية/إرسال
                     if (!uiState.isVoiceChatModeActive) {
                         CleanMessageComposer(
                             colors = colors,
                             value = draft,
-                            onValueChange = { draft = it },
+                            onValueChange = setDraft,
                             placeholder = if (uiState.isAgentModeEnabled) {
                                 SimpleArabicCopy.INPUT_PLACEHOLDER_AGENT
                             } else {
@@ -358,7 +418,7 @@ fun MusaHomeScreen(
                             onSend = {
                                 val trimmed = draft.trim()
                                 if (trimmed.isNotEmpty()) {
-                                    draft = ""
+                                    setDraft("")
                                     onSendMessage(trimmed)
                                 }
                             }
@@ -375,6 +435,8 @@ fun MusaHomeScreen(
                             onSelectModel(modelId)
                             showModelPicker = false
                         },
+                        onAttachImageClick = onAttachImageClick,
+                        onAttachFileClick = onAttachFileClick,
                         onDismiss = { showModelPicker = false }
                     )
                 }
@@ -1290,6 +1352,8 @@ private fun ModelPickerDialog(
     models: List<ModelOption>,
     selectedModelId: String,
     onSelect: (String) -> Unit,
+    onAttachImageClick: (() -> Unit)? = null,
+    onAttachFileClick: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -1366,6 +1430,59 @@ private fun ModelPickerDialog(
                         }
                     }
 
+                    if (onAttachImageClick != null || onAttachFileClick != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (onAttachImageClick != null) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onDismiss()
+                                            onAttachImageClick()
+                                        }
+                                        .testTag("musa-plus-attach-image"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.surfaceElevated,
+                                    border = BorderStroke(0.5.dp, colors.border)
+                                ) {
+                                    Text(
+                                        text = "إرفاق صورة",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.textPrimary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp)
+                                    )
+                                }
+                            }
+                            if (onAttachFileClick != null) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onDismiss()
+                                            onAttachFileClick()
+                                        }
+                                        .testTag("musa-plus-attach-file"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.surfaceElevated,
+                                    border = BorderStroke(0.5.dp, colors.border)
+                                ) {
+                                    Text(
+                                        text = "إرفاق ملف",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.textPrimary,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End

@@ -1,0 +1,539 @@
+package com.musa.ai.ui.home
+
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import com.musa.ai.agent.ActionRiskTier
+import com.musa.ai.agent.PendingApprovalRequest
+import com.musa.ai.ui.copy.SimpleArabicCopy
+import java.util.Locale
+import java.util.UUID
+
+data class SavedImageItem(
+    val id: String,
+    val title: String,
+    val uriString: String,
+    val timeLabel: String
+)
+
+data class LibrarySavedItem(
+    val id: String,
+    val title: String,
+    val content: String,
+    val timeLabel: String
+)
+
+data class WorkspaceProject(
+    val id: String,
+    val name: String,
+    val instruction: String,
+    val conversationCount: Int = 0
+)
+
+data class PendingAttachment(
+    val id: String,
+    val displayName: String,
+    val uriString: String,
+    val isImage: Boolean
+)
+
+data class StoredConversation(
+    val entry: ChatHistoryEntry,
+    val messages: List<SimpleChatMessage>,
+    val projectId: String? = null
+)
+
+data class MusaUserPreferencesSnapshot(
+    val selectedModelId: String = DefaultModelOptions.first().id,
+    val selectedCloudModelId: String = DefaultCloudModels.first().id,
+    val profileDisplayName: String = "محمود",
+    val customInstructions: String = "",
+    val accountPlanLabel: String = SimpleArabicCopy.ACCOUNT_PLAN_FREE,
+    val isMemoryEnabled: Boolean = true,
+    val isPhoneControlEnabled: Boolean = true,
+    val phoneControlLevel: PhoneControlLevel = PhoneControlLevel.ASK_EVERY_STEP,
+    val appearanceMode: AppAppearanceMode = AppAppearanceMode.DARK
+)
+
+/* --- 1. محرك المحادثة وتوجيه النماذج --- */
+
+interface ChatInferenceBackend {
+    suspend fun generateReply(
+        prompt: String,
+        model: ModelOption,
+        customInstructions: String,
+        projectContext: WorkspaceProject?,
+        memoryNotes: List<MemoryNoteEntry>,
+        attachments: List<PendingAttachment>
+    ): String
+}
+
+class LocalFirstChatBackend(
+    private val delegate: (suspend (String, String, String) -> String)? = null
+) : ChatInferenceBackend {
+    override suspend fun generateReply(
+        prompt: String,
+        model: ModelOption,
+        customInstructions: String,
+        projectContext: WorkspaceProject?,
+        memoryNotes: List<MemoryNoteEntry>,
+        attachments: List<PendingAttachment>
+    ): String {
+        val systemParts = buildList {
+            if (customInstructions.isNotBlank()) add(customInstructions.trim())
+            if (projectContext != null) add("المشروع الحالي: ${projectContext.name} — ${projectContext.instruction}")
+            if (memoryNotes.isNotEmpty()) {
+                add("تفضيلات محفوظة: " + memoryNotes.take(3).joinToString("؛ ") { it.content })
+            }
+        }
+        val composedPrompt = buildString {
+            if (attachments.isNotEmpty()) {
+                append("مرفقات: ")
+                append(attachments.joinToString("، ") { it.displayName })
+                append("\n")
+            }
+            append(prompt.trim())
+        }
+
+        if (delegate != null) {
+            return delegate.invoke(model.id, systemParts.joinToString("\n"), composedPrompt)
+        }
+
+        // لا ردّ مخترع: المحادثة الحقيقية تعمل عبر ChatViewModel في الشاشة
+        // الرئيسية. هذا المسار لا يُستخدم في التطبيق إلا بمفوّض حقيقي.
+        return "المحادثة الحقيقية تعمل من الشاشة الرئيسية، وهذا المسار غير مربوط بنموذج بعد."
+    }
+}
+
+/* --- 2. منفّذ مهام وضع الوكيل المحروس بمستوى التحكم وبوابة الموافقة --- */
+
+sealed interface AgentExecutionOutcome {
+    data class CompletedImmediately(val replyText: String) : AgentExecutionOutcome
+    data class RequiresApproval(
+        val request: PendingApprovalRequest,
+        val waitingReplyText: String
+    ) : AgentExecutionOutcome
+    data class BlockedByControlSetting(val replyText: String) : AgentExecutionOutcome
+}
+
+interface AgentTaskExecutor {
+    fun planTask(
+        taskId: String,
+        commandText: String,
+        isPhoneControlEnabled: Boolean,
+        controlLevel: PhoneControlLevel
+    ): AgentExecutionOutcome
+
+    fun executeApproved(request: PendingApprovalRequest): String
+}
+
+class GuardedAgentTaskExecutor(
+    private val realActionRunner: ((PendingApprovalRequest) -> String)? = null
+) : AgentTaskExecutor {
+
+    override fun planTask(
+        taskId: String,
+        commandText: String,
+        isPhoneControlEnabled: Boolean,
+        controlLevel: PhoneControlLevel
+    ): AgentExecutionOutcome {
+        if (!isPhoneControlEnabled) {
+            return AgentExecutionOutcome.BlockedByControlSetting(
+                "التحكم بالهاتف متوقف حاليًا. يمكنك تفعيله من الإعدادات ثم إعادة المحاولة."
+            )
+        }
+
+        val normalized = commandText.lowercase()
+        val detectedTarget = when {
+            normalized.contains("واتساب") || normalized.contains("whatsapp") -> "com.whatsapp"
+            normalized.contains("تيليجرام") || normalized.contains("telegram") -> "org.telegram.messenger"
+            normalized.contains("رسالة") || normalized.contains("ابعت") || normalized.contains("أرسل") -> "com.android.mms"
+            normalized.contains("إعدادات") || normalized.contains("واي فاي") || normalized.contains("السطوع") -> "com.android.settings"
+            normalized.contains("اتصال") || normalized.contains("هاتف") -> "com.android.dialer"
+            else -> "system"
+        }
+
+        val riskTier = when {
+            normalized.contains("حذف") || normalized.contains("مسح") || normalized.contains("إلغاء تثبيت") ->
+                ActionRiskTier.DESTRUCTIVE
+            detectedTarget in setOf("com.whatsapp", "org.telegram.messenger", "com.android.mms", "com.android.dialer") ->
+                ActionRiskTier.EXTERNAL_COMM
+            normalized.contains("تفقّد") || normalized.contains("اقرأ") || normalized.contains("لخّص") ->
+                ActionRiskTier.READ_ONLY
+            else -> ActionRiskTier.MUTATING
+        }
+
+        if (controlLevel == PhoneControlLevel.OBSERVE_ONLY) {
+            val friendlyTarget = SimpleArabicCopy.friendlyTargetName(detectedTarget)
+            return AgentExecutionOutcome.CompletedImmediately(
+                "وضع الاطّلاع فقط مفعّل: يمكنك فتح $friendlyTarget وتنفيذ «${SimpleArabicCopy.cleanUserSummary(commandText)}» يدويًا دون لمس الجهاز تلقائيًا."
+            )
+        }
+
+        val mustAskApproval = when (controlLevel) {
+            PhoneControlLevel.ASK_EVERY_STEP -> riskTier != ActionRiskTier.READ_ONLY
+            PhoneControlLevel.ASK_IMPORTANT_ONLY ->
+                riskTier == ActionRiskTier.EXTERNAL_COMM ||
+                    riskTier == ActionRiskTier.DESTRUCTIVE ||
+                    detectedTarget == "com.android.settings"
+            PhoneControlLevel.OBSERVE_ONLY -> false
+        }
+
+        if (!mustAskApproval) {
+            val friendlyTarget = SimpleArabicCopy.friendlyTargetName(detectedTarget)
+            return AgentExecutionOutcome.CompletedImmediately(
+                "وضع الاطّلاع: لم يُنفّذ شيء تلقائيًا على $friendlyTarget. الخطوة المطلوبة: ${SimpleArabicCopy.cleanUserSummary(commandText)}."
+            )
+        }
+
+        val request = PendingApprovalRequest(
+            requestId = "approval-$taskId-${UUID.randomUUID().toString().take(6)}",
+            toolName = "device_guarded_step",
+            targetAppOrResource = detectedTarget,
+            summaryAr = SimpleArabicCopy.cleanUserSummary(commandText),
+            redactedArgsPreview = "",
+            riskTier = riskTier,
+            createdAtMs = System.currentTimeMillis()
+        )
+        return AgentExecutionOutcome.RequiresApproval(
+            request = request,
+            waitingReplyText = "المهمة جاهزة وبانتظار موافقتك قبل التنفيذ."
+        )
+    }
+
+    override fun executeApproved(request: PendingApprovalRequest): String {
+        if (realActionRunner != null) {
+            return realActionRunner.invoke(request)
+        }
+        val target = SimpleArabicCopy.friendlyTargetName(request.targetAppOrResource)
+        return "تمت الموافقة على «${SimpleArabicCopy.cleanUserSummary(request.summaryAr)}» في $target، والتنفيذ الحقيقي يتم عبر بوابة الموافقة في الشاشة الرئيسية."
+    }
+}
+
+/* --- 3. وحدة الصوت والميكروفون الحقيقية (إملاء + دردشة صوتية) --- */
+
+interface VoiceInteractionController {
+    fun startDictation(
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit
+    )
+    fun stopDictation()
+
+    fun startVoiceChat(
+        onUserUtterance: (String) -> Unit,
+        onError: (String) -> Unit
+    )
+    fun speakReply(text: String)
+    fun stopVoiceChat()
+    fun release()
+}
+
+class AndroidVoiceInteractionController(
+    context: Context
+) : VoiceInteractionController {
+
+    private val appContext = context.applicationContext
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var textToSpeech: TextToSpeech? = null
+    private var ttsReady: Boolean = false
+    private var isVoiceChatActive: Boolean = false
+
+    private fun ensureTts() {
+        if (textToSpeech != null) return
+        textToSpeech = TextToSpeech(appContext) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) {
+                textToSpeech?.language = Locale("ar")
+            }
+        }
+    }
+
+    override fun startDictation(
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        listenOnce(continuousVoiceChat = false, onResult = onResult, onError = onError)
+    }
+
+    override fun stopDictation() {
+        speechRecognizer?.stopListening()
+    }
+
+    override fun startVoiceChat(
+        onUserUtterance: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        isVoiceChatActive = true
+        ensureTts()
+        listenOnce(continuousVoiceChat = true, onResult = onUserUtterance, onError = onError)
+    }
+
+    override fun speakReply(text: String) {
+        if (!isVoiceChatActive) return
+        ensureTts()
+        if (ttsReady) {
+            textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "musa-voice-reply")
+        }
+    }
+
+    override fun stopVoiceChat() {
+        isVoiceChatActive = false
+        speechRecognizer?.cancel()
+        textToSpeech?.stop()
+    }
+
+    override fun release() {
+        stopVoiceChat()
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        textToSpeech?.shutdown()
+        textToSpeech = null
+        ttsReady = false
+    }
+
+    private fun listenOnce(
+        continuousVoiceChat: Boolean,
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            onError("خدمة التعرف على الصوت غير متاحة على هذا الجهاز.")
+            return
+        }
+        speechRecognizer?.destroy()
+        val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
+        speechRecognizer = recognizer
+
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) = Unit
+            override fun onBeginningOfSpeech() = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEndOfSpeech() = Unit
+            override fun onPartialResults(partialResults: Bundle?) = Unit
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+
+            override fun onError(error: Int) {
+                if (!continuousVoiceChat || isVoiceChatActive) {
+                    onError("تعذّر التقاط الصوت بوضوح، حاول مرة أخرى.")
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                val spoken = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                if (!spoken.isNullOrEmpty()) {
+                    onResult(spoken)
+                } else {
+                    onError("لم يتم التقاط كلام واضح.")
+                }
+            }
+        })
+
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        }
+        recognizer.startListening(intent)
+    }
+}
+
+/* --- 4. مخزن محلي خفيف للمحادثات والتفضيلات والمشروعات (بدون DataStore) --- */
+
+interface MusaLocalWorkspaceStore {
+    fun loadPreferences(): MusaUserPreferencesSnapshot
+    fun savePreferences(snapshot: MusaUserPreferencesSnapshot)
+    fun loadConversations(): List<StoredConversation>
+    fun saveConversation(conversation: StoredConversation)
+    fun clearConversations()
+    fun loadProjects(): List<WorkspaceProject>
+    fun saveProjects(projects: List<WorkspaceProject>)
+    fun loadLibraryItems(): List<LibrarySavedItem>
+    fun saveLibraryItems(items: List<LibrarySavedItem>)
+    fun loadSavedImages(): List<SavedImageItem>
+    fun saveImages(items: List<SavedImageItem>)
+}
+
+class InMemoryWorkspaceStore(
+    initialPrefs: MusaUserPreferencesSnapshot = MusaUserPreferencesSnapshot(),
+    initialConversations: List<StoredConversation> = emptyList(),
+    initialProjects: List<WorkspaceProject> = DefaultWorkspaceProjects,
+    initialLibrary: List<LibrarySavedItem> = emptyList(),
+    initialImages: List<SavedImageItem> = emptyList()
+) : MusaLocalWorkspaceStore {
+    private var prefs = initialPrefs
+    private val conversations = linkedMapOf<String, StoredConversation>().apply {
+        initialConversations.forEach { put(it.entry.id, it) }
+    }
+    private var projects = initialProjects.toList()
+    private var library = initialLibrary.toList()
+    private var images = initialImages.toList()
+
+    override fun loadPreferences(): MusaUserPreferencesSnapshot = prefs
+    override fun savePreferences(snapshot: MusaUserPreferencesSnapshot) { prefs = snapshot }
+    override fun loadConversations(): List<StoredConversation> = conversations.values.toList().reversed()
+    override fun saveConversation(conversation: StoredConversation) {
+        conversations.remove(conversation.entry.id)
+        conversations[conversation.entry.id] = conversation
+    }
+    override fun clearConversations() { conversations.clear() }
+    override fun loadProjects(): List<WorkspaceProject> = projects
+    override fun saveProjects(projects: List<WorkspaceProject>) { this.projects = projects.toList() }
+    override fun loadLibraryItems(): List<LibrarySavedItem> = library
+    override fun saveLibraryItems(items: List<LibrarySavedItem>) { library = items.toList() }
+    override fun loadSavedImages(): List<SavedImageItem> = images
+    override fun saveImages(items: List<SavedImageItem>) { images = items.toList() }
+}
+
+class SharedPrefsWorkspaceStore(
+    context: Context
+) : MusaLocalWorkspaceStore {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences("musa_workspace_prefs", Context.MODE_PRIVATE)
+    private val cache = InMemoryWorkspaceStore(
+        initialPrefs = readPrefs(),
+        initialConversations = decodeConversations(prefs.getString("conversations_blob", "") ?: ""),
+        initialProjects = decodeProjects(prefs.getString("projects_blob", null)),
+        initialLibrary = decodeLibrary(prefs.getString("library_blob", "") ?: ""),
+        initialImages = decodeImages(prefs.getString("images_blob", "") ?: "")
+    )
+
+    private fun readPrefs(): MusaUserPreferencesSnapshot = MusaUserPreferencesSnapshot(
+        selectedModelId = prefs.getString("selected_model_id", DefaultModelOptions.first().id)
+            ?: DefaultModelOptions.first().id,
+        selectedCloudModelId = prefs.getString("selected_cloud_model_id", DefaultCloudModels.first().id)
+            ?: DefaultCloudModels.first().id,
+        profileDisplayName = prefs.getString("profile_name", "محمود") ?: "محمود",
+        customInstructions = prefs.getString("custom_instructions", "") ?: "",
+        accountPlanLabel = prefs.getString("account_plan", SimpleArabicCopy.ACCOUNT_PLAN_FREE)
+            ?: SimpleArabicCopy.ACCOUNT_PLAN_FREE,
+        isMemoryEnabled = prefs.getBoolean("memory_enabled", true),
+        isPhoneControlEnabled = prefs.getBoolean("phone_control_enabled", true),
+        phoneControlLevel = prefs.getString("phone_control_level", PhoneControlLevel.ASK_EVERY_STEP.name)
+            ?.let { raw -> PhoneControlLevel.entries.firstOrNull { it.name == raw } }
+            ?: PhoneControlLevel.ASK_EVERY_STEP,
+        appearanceMode = prefs.getString("appearance_mode", AppAppearanceMode.DARK.name)
+            ?.let { raw -> AppAppearanceMode.entries.firstOrNull { it.name == raw } }
+            ?: AppAppearanceMode.DARK
+    )
+
+    override fun loadPreferences(): MusaUserPreferencesSnapshot = readPrefs()
+
+    override fun savePreferences(snapshot: MusaUserPreferencesSnapshot) {
+        cache.savePreferences(snapshot)
+        prefs.edit()
+            .putString("selected_model_id", snapshot.selectedModelId)
+            .putString("selected_cloud_model_id", snapshot.selectedCloudModelId)
+            .putString("profile_name", snapshot.profileDisplayName)
+            .putString("custom_instructions", snapshot.customInstructions)
+            .putString("account_plan", snapshot.accountPlanLabel)
+            .putBoolean("memory_enabled", snapshot.isMemoryEnabled)
+            .putBoolean("phone_control_enabled", snapshot.isPhoneControlEnabled)
+            .putString("phone_control_level", snapshot.phoneControlLevel.name)
+            .putString("appearance_mode", snapshot.appearanceMode.name)
+            .apply()
+    }
+
+    override fun loadConversations(): List<StoredConversation> = cache.loadConversations()
+    override fun saveConversation(conversation: StoredConversation) {
+        cache.saveConversation(conversation)
+        prefs.edit().putString("conversations_blob", encodeConversations(cache.loadConversations())).apply()
+    }
+    override fun clearConversations() {
+        cache.clearConversations()
+        prefs.edit().putString("conversations_blob", "").apply()
+    }
+    override fun loadProjects(): List<WorkspaceProject> = cache.loadProjects()
+    override fun saveProjects(projects: List<WorkspaceProject>) {
+        cache.saveProjects(projects)
+        prefs.edit().putString("projects_blob", encodeProjects(projects)).apply()
+    }
+    override fun loadLibraryItems(): List<LibrarySavedItem> = cache.loadLibraryItems()
+    override fun saveLibraryItems(items: List<LibrarySavedItem>) {
+        cache.saveLibraryItems(items)
+        prefs.edit().putString("library_blob", encodeLibrary(items)).apply()
+    }
+    override fun loadSavedImages(): List<SavedImageItem> = cache.loadSavedImages()
+    override fun saveImages(items: List<SavedImageItem>) {
+        cache.saveImages(items)
+        prefs.edit().putString("images_blob", encodeImages(items)).apply()
+    }
+
+    companion object {
+        private const val F = "\u001F"
+        private const val R = "\u001E"
+        private const val M = "\u001D"
+        private const val MF = "\u001C"
+        private fun clean(s: String): String =
+            s.replace(F, " ").replace(R, " ").replace(M, " ").replace(MF, " ")
+        private fun fields(vararg v: String): String = v.joinToString(F) { clean(it) }
+
+        fun encodeProjects(items: List<WorkspaceProject>): String =
+            items.joinToString(R) { fields(it.id, it.name, it.instruction, it.conversationCount.toString()) }
+        fun decodeProjects(raw: String?): List<WorkspaceProject> {
+            if (raw == null) return DefaultWorkspaceProjects
+            if (raw.isBlank()) return emptyList()
+            return raw.split(R).mapNotNull { rec ->
+                val p = rec.split(F)
+                if (p.size < 3) null else WorkspaceProject(p[0], p[1], p[2], p.getOrNull(3)?.toIntOrNull() ?: 0)
+            }
+        }
+        fun encodeLibrary(items: List<LibrarySavedItem>): String =
+            items.joinToString(R) { fields(it.id, it.title, it.content, it.timeLabel) }
+        fun decodeLibrary(raw: String): List<LibrarySavedItem> =
+            if (raw.isBlank()) emptyList() else raw.split(R).mapNotNull { rec ->
+                val p = rec.split(F); if (p.size < 4) null else LibrarySavedItem(p[0], p[1], p[2], p[3])
+            }
+        fun encodeImages(items: List<SavedImageItem>): String =
+            items.joinToString(R) { fields(it.id, it.title, it.uriString, it.timeLabel) }
+        fun decodeImages(raw: String): List<SavedImageItem> =
+            if (raw.isBlank()) emptyList() else raw.split(R).mapNotNull { rec ->
+                val p = rec.split(F); if (p.size < 4) null else SavedImageItem(p[0], p[1], p[2], p[3])
+            }
+        fun encodeConversations(items: List<StoredConversation>): String =
+            items.joinToString(R) { conv ->
+                val msgs = conv.messages.joinToString(M) { m ->
+                    listOf(clean(m.id), clean(m.text), m.isFromUser.toString(), m.isAgentTask.toString())
+                        .joinToString(MF)
+                }
+                fields(conv.entry.id, conv.entry.title, conv.entry.lastMessagePreview,
+                    conv.entry.timeLabel, conv.projectId ?: "") + F + msgs
+            }
+        fun decodeConversations(raw: String): List<StoredConversation> =
+            if (raw.isBlank()) emptyList() else raw.split(R).mapNotNull { rec ->
+                val p = rec.split(F)
+                if (p.size < 5) null else StoredConversation(
+                    entry = ChatHistoryEntry(p[0], p[1], p[2], p[3]),
+                    messages = (p.getOrNull(5) ?: "").split(M).filter { it.isNotBlank() }.mapNotNull { mr ->
+                        val mp = mr.split(MF)
+                        if (mp.size < 4) null else SimpleChatMessage(
+                            mp[0], mp[1], mp[2].toBooleanStrictOrNull() ?: false,
+                            mp[3].toBooleanStrictOrNull() ?: false
+                        )
+                    },
+                    projectId = p[4].ifBlank { null }
+                )
+            }
+    }
+}
+
+val DefaultWorkspaceProjects: List<WorkspaceProject> = listOf(
+    WorkspaceProject(
+        id = "proj_daily",
+        name = "مهامي اليومية",
+        instruction = "رتّب الإجابات في نقاط قصيرة وعملية."
+    ),
+    WorkspaceProject(
+        id = "proj_writing",
+        name = "الرسائل والكتابة",
+        instruction = "استخدم لغة عربية مهذبة ومختصرة."
+    )
+)

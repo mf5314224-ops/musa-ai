@@ -87,7 +87,7 @@ data class MemoryNoteEntry(
 )
 
 /**
- * مظهر التطبيق فقط (داكن / فاتح / حسب الجهاز) بدون إعداد للون التطبيق.
+ * مظهر التطبيق فقط (داكن / فاتح / حسب الجهاز) داكن / فاتح / حسب الجهاز.
  */
 enum class AppAppearanceMode {
     DARK,
@@ -126,6 +126,7 @@ enum class SettingsSection {
     CONNECTIONS,
     EXTENSIONS,
     PHONE_CONTROL,
+    AGENTS_COUNCIL,
     HISTORY,
     TASKS,
     TOOLS
@@ -135,6 +136,15 @@ enum class MusaDestination {
     CHAT,
     SETTINGS
 }
+
+data class AgentCouncilMessage(
+    val id: String,
+    val senderName: String,
+    val senderRole: String = "",
+    val content: String,
+    val timeLabel: String,
+    val isFromUser: Boolean = false
+)
 
 data class MusaHomeUiState(
     val messages: List<SimpleChatMessage> = emptyList(),
@@ -162,7 +172,11 @@ data class MusaHomeUiState(
     val profileDisplayName: String = "الملف الشخصي",
     val accountPlanLabel: String = "الباقة المجانية",
     val activeDrawerItem: DrawerNavItem? = null,
-    val pendingApproval: PendingApprovalRequest? = null
+    val pendingApproval: PendingApprovalRequest? = null,
+    val councilMessages: List<AgentCouncilMessage> = emptyList(),
+    val isCouncilLoading: Boolean = false,
+    val councilSourceLabel: String = "لم يُختر ملف مجلس بعد",
+    val councilErrorMessage: String? = null
 ) {
     val selectedModel: ModelOption
         get() = availableModels.firstOrNull { it.id == selectedModelId }
