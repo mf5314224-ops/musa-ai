@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -111,6 +113,7 @@ fun DownloadScreen(
                 downloadState = when {
                     downloadingModelId == model.id -> downloadState
                     downloadState is DownloadState.Cancelled && downloadState.modelId == model.id -> downloadState
+                    downloadState is DownloadState.Error && downloadState.modelId == model.id -> downloadState
                     else -> DownloadState.Idle
                 },
                 onDownload = { onDownload(model) },
@@ -118,7 +121,7 @@ fun DownloadScreen(
             )
             Spacer(modifier = Modifier.height(12.dp))
         }
-        if (downloadState is DownloadState.Error) {
+        if (downloadState is DownloadState.Error && downloadState.modelId == null) {
             Text(
                 text = downloadState.message,
                 fontSize = 14.sp,
@@ -208,10 +211,22 @@ fun ModelCard(
             if (isDownloading) {
                 CircularProgressIndicator()
             } else if (!downloaded) {
-                BlueprintGradientButton(onClick = onDownload, testTag = com.musa.ai.ui.components.MusaTestTags.DOWNLOAD_MODEL_PREFIX + model.id, modifier = Modifier.semantics { contentDescription = "download-" + model.id }) {
+                // Gemini emulator fix: exact tags download-<id> /
+                // resume-<id> (visible as resource-id via
+                // testTagsAsResourceId at the root). 48dp minimum is
+                // enforced inside BlueprintGradientButton.
+                val resuming = resumedBytes > 0 ||
+                    downloadState is DownloadState.Cancelled
+                BlueprintGradientButton(
+                    onClick = onDownload,
+                    testTag = (if (resuming) "resume-" else "download-") + model.id,
+                    modifier = Modifier.semantics {
+                        contentDescription = (if (resuming) "resume-" else "download-") + model.id
+                    }
+                ) {
                     // Resume shows what it is: the kept part is not
                     // downloaded again, only the remainder.
-                    Text(if (resumedBytes > 0) "استكمال التحميل" else "تحميل")
+                    Text(if (resuming) "استكمال التحميل" else "تحميل")
                 }
             }
         }
@@ -258,10 +273,27 @@ fun ModelCard(
                 // Settings and removes file + .part + verified size).
                 // Labelled "إيقاف مؤقت", not "إلغاء": cancelling
                 // keeps the kept part; only حذف removes anything.
-                TextButton(onClick = onCancelDownload) {
+                TextButton(
+                    onClick = onCancelDownload,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("pause-" + model.id)
+                        .semantics { contentDescription = "pause-" + model.id }
+                ) {
                     Text("إيقاف مؤقت")
                 }
             }
+        }
+        if (downloadState is DownloadState.Error && !isDownloading) {
+            // Gemini: persistent error on the card itself
+            // (download-error-<id>), never a transient Snackbar.
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = downloadState.message,
+                fontSize = 13.sp,
+                color = Color(0xFFB91C1C),
+                modifier = Modifier.testTag("download-error-" + model.id)
+            )
         }
         if (downloadState is DownloadState.Cancelled && !isDownloading) {
             Spacer(modifier = Modifier.height(6.dp))

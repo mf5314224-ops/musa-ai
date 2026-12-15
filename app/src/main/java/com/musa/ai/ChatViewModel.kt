@@ -97,7 +97,10 @@ enum class EngineState { NOT_LOADED, LOADING, READY, ERROR }
 sealed class DownloadState {
     object Idle : DownloadState()
     data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : DownloadState()
-    data class Error(val message: String) : DownloadState()
+    /** Persistent download error (Gemini emulator fix): stays on the
+     *  model's card as download-error-<id> until the next attempt —
+     *  never a transient Snackbar that a slow emulator can miss. */
+    data class Error(val message: String, val modelId: String? = null) : DownloadState()
     /**
      * C-047 — the download was cancelled by the user (or by leaving the
      * screen). This is NOT a failure: the .part is kept and the UI
@@ -788,7 +791,45 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         val state = _ui.value
         if (state.downloadState is DownloadState.Downloading) return
+        // Gemini emulator fix: explicit persistent errors, never a
+        // silent drop. Safe-mode offline (no fixture server) and
+        // insufficient storage both land on the card immediately.
+        DebugFixture.safeModeOfflineError()?.let { err ->
+            _ui.update {
+                it.copy(
+                    downloadState = DownloadState.Error(err, model.id),
+                    downloadingModelId = null
+                )
+            }
+            return
+        }
+        if (!DebugFixture.isFixtureMode()) {
+            val freeBytes = android.os.StatFs(ctx.filesDir.absolutePath).availableBytes
+            if (freeBytes < model.sizeBytes + 300L * 1024 * 1024) {
+                val err = "فشل التحميل: المساحة المتاحة " +
+                    "(${freeBytes / 1024 / 1024}MB) أقل من المطلوب " +
+                    "(${model.sizeBytes / 1024 / 1024}MB)."
+                _ui.update {
+                    it.copy(
+                        downloadState = DownloadState.Error(err, model.id),
+                        downloadingModelId = null
+                    )
+                }
+                return
+            }
+        }
         downloadJob?.cancel()
+        // Gemini: immediate, synchronous DOWNLOADING state on tap so
+        // «إيقاف مؤقت» appears without waiting for the coroutine
+        // dispatcher (a swallowed/late state change is exactly what
+        // the CI emulator kept missing). Any previous persistent
+        // error is cleared by this same update.
+        _ui.update {
+            it.copy(
+                downloadState = DownloadState.Downloading(0, model.sizeBytes),
+                downloadingModelId = model.id
+            )
+        }
         // Last server-declared total seen (for the Cancelled state's
         // "X / Y ميجا" line); starts at the catalog size.
         var lastTotal = model.sizeBytes
@@ -801,7 +842,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 // Gemini 112: progress as Flow (DownloadFlow wraps resumable ModelManager).
-                DownloadFlow.download(ctx, model, _ui.value.hfToken.ifBlank { null }).collect { ev ->
+                // Fixture mode swaps only URL/size (DebugFixture);
+                // the resumable pipeline itself is production code.
+                DownloadFlow.download(ctx, DebugFixture.effectiveModel(model), _ui.value.hfToken.ifBlank { null }).collect { ev ->
                     when (ev) {
                         is DownloadEvent.Progress -> {
                             lastTotal = ev.total
@@ -813,7 +856,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             _ui.update { it.copy(downloadState = DownloadState.Idle, downloadingModelId = null) }
                         }
                         is DownloadEvent.Failed -> _ui.update {
-                            it.copy(downloadState = DownloadState.Error(ev.message), downloadingModelId = null)
+                            it.copy(downloadState = DownloadState.Error(ev.message, model.id), downloadingModelId = null)
                         }
                     }
                 }

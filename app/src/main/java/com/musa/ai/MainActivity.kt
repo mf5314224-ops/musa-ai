@@ -21,7 +21,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -92,9 +95,30 @@ class MainActivity : ComponentActivity() {
                 intent.getBooleanExtra(EmulatorSafeMode.EXTRA, false)
             else null
         )
+        // Gemini emulator fix (2026-12-15): debug fixture download URL
+        // from the CI smoke script. Loopback/emulator-host prefix only
+        // (validated again in DebugFixture); anything else is ignored,
+        // so this extra can never redirect a download to the internet.
+        DebugFixture.setEmulatorSafeMode(safeMode)
+        val fixtureUrl = intent.getStringExtra(DebugFixture.EXTRA_URL).orEmpty()
+        if (fixtureUrl.startsWith("http://10.0.2.2:") ||
+            fixtureUrl.startsWith("http://127.0.0.1:")
+        ) {
+            DebugFixture.setDebugFixtureDownloadUrl(fixtureUrl)
+        }
         setContent {
-            CompositionLocalProvider(LocalEmulatorSafeMode provides safeMode) {
-                MusaApp()
+            // Gemini: testTags must be visible to uiautomator as
+            // resource-id, or the smoke script cannot find
+            // download-qwen3.5-4b / pause- / resume- / download-error-.
+            @OptIn(ExperimentalComposeUiApi::class)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics { testTagsAsResourceId = true }
+            ) {
+                CompositionLocalProvider(LocalEmulatorSafeMode provides safeMode) {
+                    MusaApp()
+                }
             }
         }
     }
