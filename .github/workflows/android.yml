@@ -72,6 +72,41 @@ jobs:
           fi
           echo "AIDL path + Shizuku 13.0.0 pin guards passed."
 
+      # Gemini Batch 1 (f14, adapted): live-verify the new
+      # musa.remote.v2 reference host early (fail fast, no JDK needed).
+      # Adaptations vs f14 snippet: install deps into a venv, run the
+      # f13 protocol tests, wait-for-ready loop instead of sleep 2,
+      # extra /ui + status curls, and a clearly test-only dummy token
+      # (never a real secret; f14's token value was redacted).
+      - name: Verify Live musa.remote.v2 Reference Host Startup & Endpoints (Batch 1)
+        env:
+          MUSA_HOST_TOKEN: ci-test-only-dummy-token-not-a-secret
+          MUSA_HOST_BIND: "127.0.0.1"
+          MUSA_HOST_PORT: "18090"
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/musa-host-venv
+          /tmp/musa-host-venv/bin/pip install --quiet -r server/musa_remote_host/requirements.txt
+          /tmp/musa-host-venv/bin/python -m pytest -q server/musa_remote_host/test_protocol_conformance.py
+          chmod +x scripts/start_remote_host.sh
+          PYTHON_BIN=/tmp/musa-host-venv/bin/python ./scripts/start_remote_host.sh &
+          HOST_PID=$!
+          trap 'kill "$HOST_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            curl -fsS -H "Authorization: Bearer $MUSA_HOST_TOKEN" http://127.0.0.1:18090/v1/health >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          curl -fsS -H "Authorization: Bearer $MUSA_HOST_TOKEN" http://127.0.0.1:18090/v1/health | grep -q "musa.remote.v2"
+          curl -fsS http://127.0.0.1:18090/ui | grep -q "HANDSHAKE_INIT"
+          curl -fsS http://127.0.0.1:18090/ui | grep -q "canonicalJson"
+          curl -fsS -X POST -H "Authorization: Bearer $MUSA_HOST_TOKEN" \
+            -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ci-live-1" \
+            -d '{"schema":"musa.remote.v2","session_id":"ci","channel":"control","type":"ping.check","idempotency_key":"ci-live-1","payload":{}}' \
+            http://127.0.0.1:18090/v2/sessions/ci/control | grep -q '"status":"completed"'
+          curl -fsS -H "Authorization: Bearer $MUSA_HOST_TOKEN" http://127.0.0.1:18090/v2/sessions/ci/status | grep -q '"seq":2'
+          echo "musa.remote.v2 reference host live verification passed."
+
       # JDK 21 (not 17): litertlm-android is compiled with Java 21, so the
       # unit-test JVM must be 21+ or MusaToolsTest fails with
       # UnsupportedClassVersionError when loading LiteRT-LM's ToolSet.
