@@ -14,7 +14,7 @@ No third-party names, logos, mascots, or visual identities appear in Musa AI's b
 | Kotlin Coroutines & Immutable Collections | Apache-2.0 | Structured concurrency |
 | Haze (`dev.chrisbanes.haze`) | Apache-2.0 | Bounded API 31+ backdrop blur |
 | Tesseract4Android (`cz.adaptech.tesseract4android`) | Apache-2.0 | Local Arabic/English OCR |
-| Shizuku API & Provider (`dev.rikka.shizuku:api`, `provider`) | MIT | Optional read-only diagnostics UserService |
+| Shizuku API & Provider 13.0.0 (`dev.rikka.shizuku:api:13.0.0`, `provider:13.0.0`) | MIT | Optional read-only diagnostics UserService |
 ## 3. Existing bundled notices (unchanged)
 - `app/src/main/assets/licenses/NOTICE.txt` — in-app Linux runtime components
   (PRoot GPL-2.0, libtalloc GPL-3.0/LGPL-3.0-or-later, libandroid-shmem
