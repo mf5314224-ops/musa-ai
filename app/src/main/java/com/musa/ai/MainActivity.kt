@@ -17,6 +17,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,6 +43,9 @@ import com.musa.ai.runtime.PipModeController
 import com.musa.ai.ui.pip.MusaPipSurface
 import com.musa.ai.ui.chat.MusaChatScreen
 import com.musa.ai.agent.AgentApprovalCoordinator
+import com.musa.ai.agent.GuardedAgentToolExecutor
+import com.musa.ai.ui.benchmark.BenchmarkDashboardStore
+import com.musa.ai.ui.benchmark.MusaBenchmarkRoute
 import com.musa.ai.core.security.KeystoreApprovalTokenCipher
 import com.musa.ai.ui.components.HumanInTheLoopApprovalSheet
 import com.musa.ai.ui.components.LocalEmulatorSafeMode
@@ -195,14 +200,31 @@ fun MusaApp() {
     val ui by vm.ui.collectAsState()
     // Batch3: five-tools proof + security/accessibility audit state.
     val fiveToolsProof by vm.fiveToolsProof.collectAsState()
-    // Batch5: human-in-the-loop approval gate. Coordinator lives here
-    // (remember) so the sheet below renders whenever a pending request
-    // exists; agent runtime callers must route MUTATING/EXTERNAL_COMM/
-    // DESTRUCTIVE tools through requestApproval() — that caller wiring
-    // is NOT done yet (honest gap, see PLAN.md), so no sheet appears
-    // until a caller posts a request.
+    // Batch5+6: human-in-the-loop approval gate. No AppContainer exists
+    // in this repo, so the shared instances live here (remember):
+    // coordinator -> sheet below; guarded executor -> ChatViewModel's
+    // real ToolExecutorPort (five-tools proof entry), so MUTATING/
+    // EXTERNAL_COMM/DESTRUCTIVE tools suspend on the sheet and consume
+    // the one-time token before executing. Benchmark store reads the
+    // app-private benchmark_results dir (fair-benchmark JSON reports).
+    val appContext = LocalContext.current.applicationContext
     val approvalCoordinator = remember {
         AgentApprovalCoordinator(KeystoreApprovalTokenCipher())
+    }
+    val guardedToolExecutor = remember(approvalCoordinator) {
+        GuardedAgentToolExecutor(approvalCoordinator)
+    }
+    val benchmarkDashboardStore = remember {
+        BenchmarkDashboardStore(
+            defaultReportsDir = java.io.File(
+                appContext.getExternalFilesDir(null) ?: appContext.filesDir,
+                "benchmark_results"
+            )
+        )
+    }
+    var showBenchmarkRoute by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(vm, guardedToolExecutor) {
+        vm.attachGuardedToolExecutor(guardedToolExecutor)
     }
     val pendingApproval by approvalCoordinator.pendingRequest.collectAsState()
     val securityAudit by vm.securityAudit.collectAsState()
@@ -217,8 +239,9 @@ fun MusaApp() {
     // Fix 5 — system Back from a sub-screen (Settings / Memory / Voice /
     // Dashboard) returns to chat instead of leaving the app. Back from
     // the chat itself keeps the default behavior (exits the app).
-    val showingSubScreen = ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard || ui.showAgents || ui.showDebate || ui.showLiveWindow || ui.showPlugins || ui.showLinux
+    val showingSubScreen = showBenchmarkRoute || ui.showSettings || ui.showMemory || ui.showVoice || ui.showDashboard || ui.showAgents || ui.showDebate || ui.showLiveWindow || ui.showPlugins || ui.showLinux
     BackHandler(enabled = showingSubScreen) {
+        showBenchmarkRoute = false
         vm.toggleSettings(false)
         vm.toggleMemory(false)
         vm.toggleVoice(false)
@@ -254,10 +277,11 @@ fun MusaApp() {
               Column(Modifier.fillMaxSize()) {
               // Batch5 Liquid Glass HUD: chat route only, so sub-screens,
               // the download gate and the emulator smoke flow keep their
-              // exact previous layout. Benchmark button opens the
-              // existing ProofDashboard; security button opens Settings
-              // (security audit lives there).
-              val onChatRoute = !showingSubScreen &&
+              // exact previous layout. Batch6: benchmark button opens
+              // MusaBenchmarkRoute (comparison dashboard + JSON import);
+              // security button opens Settings (security audit there).
+              // ProofDashboard stays reachable via chat/dashboard nav.
+              val onChatRoute = !showingSubScreen && !showBenchmarkRoute &&
                   !(ui.downloadedIds.isEmpty() && !ui.cloudEnabled && !ui.hasEnteredChat)
               if (onChatRoute) {
                 MusaUnifiedHudHeader(
@@ -266,7 +290,7 @@ fun MusaApp() {
                         isAgentRunning = ui.isGenerating,
                         pendingApprovalsCount = if (pendingApproval != null) 1 else 0
                     ),
-                    onOpenBenchmarkHud = { vm.toggleDashboard(true) },
+                    onOpenBenchmarkHud = { showBenchmarkRoute = true },
                     onOpenSecurityAudit = { vm.toggleSettings(true) },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 )
@@ -275,6 +299,7 @@ fun MusaApp() {
                 modifier = Modifier.weight(1f).swipeBackAnywhere(
                     enabled = showingSubScreen
                 ) {
+                    showBenchmarkRoute = false
                     vm.toggleSettings(false); vm.toggleMemory(false)
                     vm.toggleVoice(false); vm.toggleDashboard(false)
                     vm.toggleAgents(false); vm.toggleDebate(false)
@@ -282,6 +307,11 @@ fun MusaApp() {
                 }
               ) {
                 when {
+                    // Batch6: fair-benchmark comparison route (HUD entry).
+                    showBenchmarkRoute -> MusaBenchmarkRoute(
+                        store = benchmarkDashboardStore,
+                        onNavigateBack = { showBenchmarkRoute = false }
+                    )
                     // Phase 3.0 — voice first, then dashboard: both stay
                     // visible even while a benchmark nav task toggles
                     // showSettings underneath (navigateTo never clears them).

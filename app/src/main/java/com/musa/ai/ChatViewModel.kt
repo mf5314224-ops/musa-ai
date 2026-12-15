@@ -8,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.graphics.toArgb
 import com.musa.ai.agent.AgentAction
 import com.musa.ai.agent.AgentFiveToolsProofRunner
+import com.musa.ai.agent.AgentToolInvocation
+import com.musa.ai.agent.GuardedAgentToolExecutor
+import com.musa.ai.agent.GuardedExecutionResult
 import com.musa.ai.agent.FiveToolsProofMatrixReport
 import com.musa.ai.agent.ToolCallRequest
 import com.musa.ai.agent.ToolExecutorPort
@@ -334,12 +337,58 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private var fiveToolsProofJob: Job? = null
 
+    // ---- Gemini Batch6: guarded tool execution wiring ----
+    // No AppContainer/ToolRegistry exists in this repo; MainActivity
+    // owns the shared AgentApprovalCoordinator (sheet) and injects the
+    // GuardedAgentToolExecutor here. The five-tools proof port below is
+    // the real tool-execution entry: READ_ONLY runs directly, while
+    // MUTATING/EXTERNAL_COMM/DESTRUCTIVE suspend on the approval sheet
+    // and consume the one-time token before the raw tool runs. Until
+    // attached (unit tests / previews) the raw port is used unchanged.
+    @Volatile
+    private var guardedToolExecutor: GuardedAgentToolExecutor? = null
+
+    fun attachGuardedToolExecutor(executor: GuardedAgentToolExecutor) {
+        guardedToolExecutor = executor
+    }
+
+    private fun guardedProofExecutor(): ToolExecutorPort {
+        val raw = inAppProofExecutor()
+        val guarded = guardedToolExecutor ?: return raw
+        return ToolExecutorPort { req: ToolCallRequest ->
+            var captured: ToolResult? = null
+            when (
+                val outcome = guarded.execute(
+                    AgentToolInvocation(
+                        taskId = req.conversationId,
+                        toolName = req.toolName,
+                        targetAppOrResource = "داخل تطبيق موسى AI",
+                        summaryAr = "تنفيذ أداة ${req.toolName} ضمن إثبات الأدوات الخمس",
+                        args = req.args
+                    )
+                ) {
+                    captured = raw.execute(req)
+                    req.toolName
+                }
+            ) {
+                is GuardedExecutionResult.Executed -> captured ?: ToolResult.Failure(
+                    code = "NO_RESULT",
+                    reasonAr = "نُفّذت الأداة دون نتيجة موثقة."
+                )
+                is GuardedExecutionResult.Denied -> ToolResult.Failure(
+                    code = "APPROVAL_DENIED",
+                    reasonAr = outcome.reasonAr
+                )
+            }
+        }
+    }
+
     fun onRunFiveToolsE2eProof() {
         if (fiveToolsProofJob?.isActive == true) return
         val savedInput = _ui.value.input
         fiveToolsProofJob = viewModelScope.launch {
             try {
-                val runner = AgentFiveToolsProofRunner(inAppProofExecutor())
+                val runner = AgentFiveToolsProofRunner(guardedProofExecutor())
                 val report = withContext(Dispatchers.IO) {
                     runner.runFullProofSuite(conversationId = currentConversationId)
                 }
