@@ -1,10 +1,39 @@
-.gradle/
-.gradle-home/
+# Musa AI — Gemini gap-closure f16 (idx29), merged with standard Android ignores.
+# NOTE: ignore rules never untrack an already-tracked file. The persistent
+# DEBUG keystore app/musa-debug.keystore is tracked on purpose (one signing
+# identity for every CI debug build) and stays tracked despite *.keystore
+# below; the explicit negation documents that. A real RELEASE keystore must
+# never be committed — it lives only in GitHub secrets / local secrets/.
+
+# --- Secrets / signing (Gemini f16 verbatim set) ---
 local.properties
-*.iml
-.idea/
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+secrets/
+# Persistent debug keystore: tracked intentionally, do not remove.
+!app/musa-debug.keystore
+
+# --- Gradle / Android build output ---
+.gradle/
 build/
 app/build/
+captures/
+.externalNativeBuild/
+.cxx/
 *.apk
 *.aab
+*.ap_
+*.dex
+*.class
+
+# --- IDE / OS ---
+.idea/
+*.iml
 .DS_Store
+
+# --- Local benchmark output (scripts/run_fair_benchmark.sh) ---
+benchmark_report_*.md
