@@ -89,7 +89,7 @@ object MusaLicenseCatalog {
         ),
         LicenseNoticeEntry(
             id = "shizuku_mit",
-            title = "Shizuku API & Provider (13.1.5)",
+            title = "Shizuku API & Provider (13.0.0)",
             licenseBadge = "MIT",
             summaryAr = "تكامل اختياري لفحوصات التشخيص للقراءة فقط؛ يعمل التطبيق كاملًا عند غيابه.",
             legalText = "Copyright (c) RikkaW — MIT License. Provided \"AS IS\" without warranty of any kind."
