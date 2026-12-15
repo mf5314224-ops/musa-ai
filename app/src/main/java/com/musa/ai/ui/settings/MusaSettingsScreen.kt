@@ -33,6 +33,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.musa.ai.ui.copy.SimpleArabicCopy
 import com.musa.ai.ui.home.AgentTaskEntry
 import com.musa.ai.ui.home.AgentTaskStatus
+import com.musa.ai.ui.home.AgentCouncilMessage
 import com.musa.ai.ui.home.AppAppearanceMode
 import com.musa.ai.ui.home.ChatHistoryEntry
 import com.musa.ai.ui.home.CloudModelEntry
@@ -137,10 +139,24 @@ fun MusaSettingsScreen(
     onSelectAppearanceMode: (AppAppearanceMode) -> Unit = {},
     onToggleVoiceReplies: (Boolean) -> Unit = {},
     onToggleNotifications: (Boolean) -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {},
+    councilMessages: List<AgentCouncilMessage> = emptyList(),
+    isCouncilLoading: Boolean = false,
+    councilSourceLabel: String = "لم يُختر ملف مجلس بعد",
+    councilErrorMessage: String? = null,
+    onRefreshCouncil: () -> Unit = {},
+    onPickCouncilFile: () -> Unit = {},
+    onSendCouncilMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSection by rememberSaveable(initialSection) { mutableStateOf(initialSection) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(activeSection) {
+        if (activeSection == SettingsSection.AGENTS_COUNCIL) {
+            onRefreshCouncil()
+        }
+    }
 
     BackHandler(enabled = activeSection != SettingsSection.OVERVIEW) {
         searchQuery = ""
@@ -214,6 +230,7 @@ fun MusaSettingsScreen(
                             enabledToolsCount = toolOptions.count { it.isEnabled },
                             connectedConnectionsCount = connections.count { it.isConnected },
                             enabledExtensionsCount = extensions.count { it.isEnabled },
+                            councilMessagesCount = councilMessages.size,
                             isMemoryEnabled = isMemoryEnabled,
                             appearanceMode = appearanceMode,
                             isVoiceRepliesEnabled = isVoiceRepliesEnabled,
@@ -249,7 +266,19 @@ fun MusaSettingsScreen(
                             selectedLevel = phoneControlLevel,
                             query = searchQuery,
                             onTogglePhoneControl = onTogglePhoneControl,
-                            onSelectLevel = onSelectPhoneControlLevel
+                            onSelectLevel = onSelectPhoneControlLevel,
+                            onOpenAccessibilitySettings = onOpenAccessibilitySettings
+                        )
+
+                        SettingsSection.AGENTS_COUNCIL -> AgentCouncilSectionView(
+                            messages = councilMessages,
+                            sourceLabel = councilSourceLabel,
+                            isLoading = isCouncilLoading,
+                            errorMessage = councilErrorMessage,
+                            searchQuery = searchQuery,
+                            onRefresh = onRefreshCouncil,
+                            onPickFile = onPickCouncilFile,
+                            onSendDirective = onSendCouncilMessage
                         )
 
                         SettingsSection.MEMORY -> MemorySectionList(
@@ -390,6 +419,7 @@ private fun UnifiedSettingsOverviewList(
     enabledToolsCount: Int,
     connectedConnectionsCount: Int,
     enabledExtensionsCount: Int,
+    councilMessagesCount: Int = 0,
     isMemoryEnabled: Boolean,
     appearanceMode: AppAppearanceMode,
     isVoiceRepliesEnabled: Boolean,
@@ -467,6 +497,13 @@ private fun UnifiedSettingsOverviewList(
         SimpleArabicCopy.SETTINGS_TAB_TOOLS,
         SimpleArabicCopy.SETTINGS_TOOLS_SUBTITLE
     )
+    val showCouncil = matches(
+        SimpleArabicCopy.SETTINGS_GROUP_WORKSPACE,
+        SimpleArabicCopy.SETTINGS_COUNCIL_TITLE,
+        SimpleArabicCopy.SETTINGS_COUNCIL_SUBTITLE,
+        "دردشة الوكلاء",
+        "مجلس"
+    )
 
     val showConnections = matches(
         SimpleArabicCopy.SETTINGS_GROUP_CONNECTIONS_AND_ADDONS,
@@ -505,7 +542,7 @@ private fun UnifiedSettingsOverviewList(
     val hasAnyModels = showDownloadableModels || showCloudModels
     val hasAnyPhoneControl = showPhoneControl
     val hasAnyMemoryOrHistory = showMemoryToggle || showMemoryManage || showHistory
-    val hasAnyWorkspace = showTasks || showTools
+    val hasAnyWorkspace = showTasks || showTools || showCouncil
     val hasAnyConnectionsOrAddons = showConnections || showExtensions
     val hasAnyPreferences = showAppearance || showVoice || showNotifications || showLanguage
 
@@ -591,7 +628,7 @@ private fun UnifiedSettingsOverviewList(
             }
         }
 
-        // 3) التحكم بالهاتف ومستوى التحكم (بدل لون التطبيق)
+        // 3) التحكم بالهاتف ومستوى التحكم
         if (hasAnyPhoneControl) {
             item(key = "group_phone_control") {
                 SettingsGroupCard(title = SimpleArabicCopy.SETTINGS_GROUP_PHONE_CONTROL) {
@@ -678,6 +715,17 @@ private fun UnifiedSettingsOverviewList(
                             tag = "musa-settings-row-tools"
                         )
                     }
+                    if (showCouncil) {
+                        if (showTasks || showTools) SettingsRowDivider()
+                        SettingsNavigationRow(
+                            icon = SettingsRowIconType.CONNECTIONS,
+                            title = SimpleArabicCopy.SETTINGS_COUNCIL_TITLE,
+                            subtitle = SimpleArabicCopy.SETTINGS_COUNCIL_SUBTITLE,
+                            trailingBadgeCount = councilMessagesCount,
+                            onClick = { onOpenSection(SettingsSection.AGENTS_COUNCIL) },
+                            tag = "musa-settings-row-agents-council"
+                        )
+                    }
                 }
             }
         }
@@ -713,7 +761,7 @@ private fun UnifiedSettingsOverviewList(
             }
         }
 
-        // 7) مظهر التطبيق والتفضيلات (بدون إعداد لون التطبيق)
+        // 7) مظهر التطبيق والتفضيلات
         if (hasAnyPreferences) {
             item(key = "group_preferences") {
                 SettingsGroupCard(title = SimpleArabicCopy.SETTINGS_GROUP_PREFERENCES) {
@@ -1098,7 +1146,8 @@ private fun PhoneControlSectionList(
     selectedLevel: PhoneControlLevel,
     query: String,
     onTogglePhoneControl: (Boolean) -> Unit,
-    onSelectLevel: (PhoneControlLevel) -> Unit
+    onSelectLevel: (PhoneControlLevel) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit = {}
 ) {
     val q = query.trim().lowercase()
     val levels = PhoneControlLevel.entries.filter { level ->
@@ -1129,6 +1178,33 @@ private fun PhoneControlSectionList(
                     onCheckedChange = onTogglePhoneControl,
                     tag = "musa-phone-control-toggle"
                 )
+            }
+        }
+
+        item(key = "phone_control_accessibility") {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenAccessibilitySettings)
+                    .testTag("musa-open-accessibility-btn"),
+                shape = RoundedCornerShape(16.dp),
+                color = MusaPalette.GlassSurface,
+                border = BorderStroke(0.5.dp, MusaPalette.GlassBorder)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Text(
+                        text = "إعدادات إمكانية الوصول في الجهاز",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MusaPalette.TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "افتح إعدادات الجهاز لتفعيل خدمة موسى عند الحاجة للتحكم بالهاتف.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MusaPalette.TextSecondary
+                    )
+                }
             }
         }
 
