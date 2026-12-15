@@ -1,0 +1,7 @@
+# Musa remote host (reference) — free/local only, no paid services.
+# Runtime:
+fastapi>=0.110,<1
+uvicorn>=0.29,<1
+# Tests only (test_protocol_conformance.py / FastAPI TestClient):
+httpx>=0.27,<1
+pytest>=8,<9
