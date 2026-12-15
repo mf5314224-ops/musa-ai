@@ -41,7 +41,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:supportsPictureInPicture="true"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -53,7 +53,7 @@
             android:name=".MusaPipActivity"
             android:exported="false"
             android:supportsPictureInPicture="true"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden" />
         <!-- Probe activity (diagnostic only): separate :probe process, adb-only. -->
         <activity
             android:name=".probe.ProbeActivity"
@@ -61,7 +61,7 @@
             android:process=":probe"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- C-013 — Shizuku provider (pinned 13.1.5, VERSION_PINS.md §b):
+        <!-- C-013 — Shizuku provider (pinned 13.0.0, VERSION_PINS.md §b):
              the Shizuku API binds through this provider. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
