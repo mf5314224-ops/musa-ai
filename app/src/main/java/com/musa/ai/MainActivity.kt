@@ -12,6 +12,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -19,9 +20,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -29,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.musa.ai.pip.MusaPipCompactOverlay
 import com.musa.ai.pip.MusaPipController
@@ -36,7 +40,14 @@ import com.musa.ai.runtime.PipActionCommand
 import com.musa.ai.runtime.PipModeController
 import com.musa.ai.ui.pip.MusaPipSurface
 import com.musa.ai.ui.chat.MusaChatScreen
+import com.musa.ai.agent.AgentApprovalCoordinator
+import com.musa.ai.core.security.KeystoreApprovalTokenCipher
+import com.musa.ai.ui.components.HumanInTheLoopApprovalSheet
 import com.musa.ai.ui.components.LocalEmulatorSafeMode
+import com.musa.ai.ui.components.MusaFloatingCommandDock
+import com.musa.ai.ui.components.MusaHudSnapshot
+import com.musa.ai.ui.components.MusaOrbState
+import com.musa.ai.ui.components.MusaUnifiedHudHeader
 import com.musa.ai.ui.theme.MusaTheme
 import com.musa.ai.voice.VoiceScreen
 
@@ -184,6 +195,16 @@ fun MusaApp() {
     val ui by vm.ui.collectAsState()
     // Batch3: five-tools proof + security/accessibility audit state.
     val fiveToolsProof by vm.fiveToolsProof.collectAsState()
+    // Batch5: human-in-the-loop approval gate. Coordinator lives here
+    // (remember) so the sheet below renders whenever a pending request
+    // exists; agent runtime callers must route MUTATING/EXTERNAL_COMM/
+    // DESTRUCTIVE tools through requestApproval() — that caller wiring
+    // is NOT done yet (honest gap, see PLAN.md), so no sheet appears
+    // until a caller posts a request.
+    val approvalCoordinator = remember {
+        AgentApprovalCoordinator(KeystoreApprovalTokenCipher())
+    }
+    val pendingApproval by approvalCoordinator.pendingRequest.collectAsState()
     val securityAudit by vm.securityAudit.collectAsState()
     // PiP state lives on the activity (onUserLeaveHint /
     // onPictureInPictureModeChanged cannot read composable state).
@@ -231,6 +252,25 @@ fun MusaApp() {
               // Nav batch2 #181-#200: swipe back from anywhere on a
               // sub-screen returns to chat (same as system Back above).
               Column(Modifier.fillMaxSize()) {
+              // Batch5 Liquid Glass HUD: chat route only, so sub-screens,
+              // the download gate and the emulator smoke flow keep their
+              // exact previous layout. Benchmark button opens the
+              // existing ProofDashboard; security button opens Settings
+              // (security audit lives there).
+              val onChatRoute = !showingSubScreen &&
+                  !(ui.downloadedIds.isEmpty() && !ui.cloudEnabled && !ui.hasEnteredChat)
+              if (onChatRoute) {
+                MusaUnifiedHudHeader(
+                    snapshot = MusaHudSnapshot(
+                        orbState = if (ui.isGenerating) MusaOrbState.THINKING else MusaOrbState.IDLE,
+                        isAgentRunning = ui.isGenerating,
+                        pendingApprovalsCount = if (pendingApproval != null) 1 else 0
+                    ),
+                    onOpenBenchmarkHud = { vm.toggleDashboard(true) },
+                    onOpenSecurityAudit = { vm.toggleSettings(true) },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+              }
               Box(
                 modifier = Modifier.weight(1f).swipeBackAnywhere(
                     enabled = showingSubScreen
@@ -362,6 +402,21 @@ fun MusaApp() {
                     )
                 }
               }
+              if (onChatRoute) {
+                MusaFloatingCommandDock(
+                    isListening = false,
+                    isAgentRunning = ui.isGenerating,
+                    onToggleVoice = { vm.toggleVoice(true) },
+                    onToggleAgentMode = { vm.toggleAgents(true) },
+                    onEmergencyStop = {
+                        vm.interruptGeneration()
+                        activity?.sendBroadcast(
+                            android.content.Intent(PIP_ACTION_STOP)
+                                .setPackage(activity.packageName)
+                        )
+                    }
+                )
+              }
               DestinationBar(
                 current = when {
                     ui.showMemory -> Destination.HISTORY
@@ -378,6 +433,21 @@ fun MusaApp() {
                 }
               )
               }
+              }
+              // Batch5: approval sheet overlays everything (except PiP)
+              // while a request is pending; approve issues the encrypted
+              // one-time token via the coordinator, reject audits + closes.
+              if (!inPip) pendingApproval?.let { req ->
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(12.dp),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    HumanInTheLoopApprovalSheet(
+                        request = req,
+                        onApprove = { approvalCoordinator.approveCurrent() },
+                        onReject = { approvalCoordinator.rejectCurrent() }
+                    )
+                }
               }
             }
         }
