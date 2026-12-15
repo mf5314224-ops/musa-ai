@@ -51,6 +51,27 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
 
+      # Gemini AIDL fix (CI 362) — quick guards before build/test:
+      # (a) no legacy AIDL outside com/musa/ai/ (the old
+      #     dev/musa/app/shizuku/IMusaUserService.aidl broke the build);
+      # (b) Shizuku must stay pinned at 13.0.0 — 13.1+ made
+      #     Shizuku.newProcess private and breaks ShizukuShell.
+      - name: Guard AIDL path and Shizuku pin (Gemini CI 362)
+        run: |
+          set -euo pipefail
+          legacy_aidl="$(find app/src/main/aidl -name '*.aidl' ! -path 'app/src/main/aidl/com/musa/ai/*' -print)"
+          if [ -n "$legacy_aidl" ]; then
+            echo "::error::Legacy AIDL outside com/musa/ai/ is forbidden:"
+            echo "$legacy_aidl"
+            exit 1
+          fi
+          if grep -Eq 'dev\.rikka\.shizuku:(api|provider):13\.[1-9]' app/build.gradle.kts; then
+            echo "::error::Shizuku 13.1+ is forbidden; pin 13.0.0 (newProcess is private in 13.1+)."
+            grep -En 'dev\.rikka\.shizuku:(api|provider):' app/build.gradle.kts || true
+            exit 1
+          fi
+          echo "AIDL path + Shizuku 13.0.0 pin guards passed."
+
       # JDK 21 (not 17): litertlm-android is compiled with Java 21, so the
       # unit-test JVM must be 21+ or MusaToolsTest fails with
       # UnsupportedClassVersionError when loading LiteRT-LM's ToolSet.
