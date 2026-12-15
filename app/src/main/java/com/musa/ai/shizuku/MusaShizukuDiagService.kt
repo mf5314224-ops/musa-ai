@@ -29,10 +29,11 @@ import kotlin.system.exitProcess
  * only, never a shell, never caller-supplied arguments.
  */
 @Keep
-class MusaShizukuDiagService : IMusaShizukuDiagService.Stub() {
+class MusaShizukuDiagService() : IMusaShizukuDiagService.Stub() {
 
-    @Keep constructor() : super()
-    @Keep constructor(@Suppress("UNUSED_PARAMETER") context: Context) : super()
+    // Shizuku UserService instantiation: no-arg primary constructor above,
+    // plus the Context secondary constructor Shizuku may use.
+    @Keep constructor(@Suppress("UNUSED_PARAMETER") context: Context) : this()
 
     override fun runReadOnlyDiagnostic(diagId: String?): String {
         val cleanId = diagId?.trim()?.lowercase().orEmpty()
