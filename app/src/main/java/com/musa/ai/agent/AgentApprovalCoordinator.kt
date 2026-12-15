@@ -240,7 +240,9 @@ class AgentApprovalCoordinator(
         for (pattern in SECRET_PATTERNS) {
             sanitized = pattern.replace(sanitized, "[REDACTED]")
         }
-        return sanitized
+        // GeminiSecurity.redact leaves an "sk-" prefix stub; the approval
+        // preview must not contain even the prefix (CI432 test).
+        return sanitized.replace("sk-•••", "[REDACTED]")
     }
 
     private fun isShellInjectionAttempt(text: String): Boolean =
