@@ -105,6 +105,13 @@ jobs:
             -d '{"schema":"musa.remote.v2","session_id":"ci","channel":"control","type":"ping.check","idempotency_key":"ci-live-1","payload":{}}' \
             http://127.0.0.1:18090/v2/sessions/ci/control | grep -q '"status":"completed"'
           curl -fsS -H "Authorization: Bearer $MUSA_HOST_TOKEN" http://127.0.0.1:18090/v2/sessions/ci/status | grep -q '"seq":2'
+          # Gemini Batch2 (block 72): live E2E replay publish + viewer.
+          REPLAY_ID="$(curl -fsS -X POST -H "Authorization: Bearer $MUSA_HOST_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{"schema":"musa.replay.v1","payload_b64":"MDEyMzQ1Njc4OWFiY2RlZmdoaWpr","ttl_seconds":120}' \
+            http://127.0.0.1:18090/v2/replay | python3 -c 'import sys,json; print(json.load(sys.stdin)["replay_id"])')"
+          curl -fsS "http://127.0.0.1:18090/replay/$REPLAY_ID" | grep -q "crypto.subtle.decrypt"
+          curl -fsS "http://127.0.0.1:18090/v2/replay/$REPLAY_ID" | grep -q "musa.replay.v1"
           echo "musa.remote.v2 reference host live verification passed."
 
       # JDK 21 (not 17): litertlm-android is compiled with Java 21, so the
