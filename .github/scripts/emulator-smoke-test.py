@@ -45,8 +45,17 @@ Runs against a booted emulator with adb on PATH. Steps:
 Exit 0 = every attempted flow passed (skipped flows are listed in the
 summary, not failures). Exit 1 = fail (with a clear reason printed).
 Usage: python3 emulator-smoke-test.py [apk-path] [--out-dir DIR]
+       [--fixture-url URL --fixture-size-file F --fixture-sha256-file F]
+
+Gemini emulator fix (2026-12-15): with --fixture-url the app
+downloads a ~3.7 MB throttled file from a local server on the
+runner (10.0.2.2:18080) through the REAL resumable pipeline:
+تحميل -> إيقاف مؤقت -> استئناف -> اكتمال + SHA-256 verified.
+That proves the pipeline honestly; the full 2.75 GB model
+download and on-device reply stay SKIPPED, never claimed.
 """
 import argparse
+import hashlib
 import os
 import re
 import subprocess
@@ -143,7 +152,9 @@ def find_node(root, *needles):
     if root is None:
         return None
     for node in root.iter("node"):
-        hay = (node.get("text") or "") + "\n" + (node.get("content-desc") or "")
+        hay = ((node.get("text") or "") + "\n"
+               + (node.get("content-desc") or "") + "\n"
+               + (node.get("resource-id") or ""))
         if any(n in hay for n in needles):
             return node
     return None
@@ -262,8 +273,9 @@ def find_download_button(root):
     choose the clickable 'تحميل' button nearest below it.
     """
     for node in root.iter("node"):
-        if (node.get("content-desc") or "") == "download-qwen3.5-4b" and node_fully_on_screen(node):
-            log(f"download button by content-desc bounds={node.get('bounds')} clickable={node.get('clickable')} enabled={node.get('enabled')}")
+        tag = (node.get("resource-id") or node.get("content-desc") or "")
+        if tag in ("download-qwen3.5-4b", "resume-qwen3.5-4b") and node_fully_on_screen(node):
+            log(f"download button by tag {tag} bounds={node.get('bounds')} clickable={node.get('clickable')} enabled={node.get('enabled')}")
             return node
     label = find_node(root, "Qwen3.5 4B")
     texts = [n.get("text") for n in (root.iter() if root is not None else []) if n.get("text")]
@@ -287,6 +299,78 @@ def find_download_button(root):
     if best is not None:
         log(f"download button fallback bounds={best.get('bounds')} dy={best_dy}")
     return best
+
+def exact_node(root, text):
+    if root is None:
+        return None
+    for node in root.iter("node"):
+        if (node.get("text") or "").strip() == text or \
+           (node.get("content-desc") or "").strip() == text or \
+           (node.get("resource-id") or "").strip() == text:
+            return node
+    return None
+
+
+ANR_WAITS = [0]  # bounded across the whole run (Gemini: max 6 Waits)
+
+
+def clear_anr_and_wait_focus(root=None):
+    """Gemini ANR-proof tap: if a System UI ANR dialog is up, tap Wait
+    (bounded), then WAIT until our window actually regains focus
+    before any further tap — a tap sent before focus returns is
+    swallowed, which is how CI 337-344 lost the download tap.
+    Returns a fresh UI root (or the passed root if already focused)."""
+    for _ in range(18):
+        if root is None:
+            try:
+                root = dump_ui()
+            except Exception as exc:
+                log(f"ANR/focus dump failed ({exc}); retrying")
+                time.sleep(5)
+                continue
+        texts = [n.get("text") for n in root.iter() if n.get("text")]
+        if any("isn't responding" in (t or "") or "لا يستجيب" in (t or "")
+               for t in texts):
+            wait_btn = exact_node(root, "Wait") or exact_node(root, "انتظار")
+            if wait_btn is not None and ANR_WAITS[0] < 6:
+                ANR_WAITS[0] += 1
+                log(f"system ANR dialog; tapping Wait ({ANR_WAITS[0]}/6), "
+                    "then waiting for app focus")
+                tap_node(wait_btn)
+                time.sleep(4)
+                root = None
+                continue
+            log(f"system ANR persists after {ANR_WAITS[0]} Waits")
+            return root
+        r = adb("shell", "dumpsys", "window", timeout=60)
+        focus = [ln for ln in (r.stdout or "").splitlines()
+                 if "mCurrentFocus" in ln or "mFocusedApp" in ln]
+        if any(PKG in ln for ln in focus):
+            return root
+        log(f"app window not focused yet: {focus[:2]}")
+        time.sleep(2)
+        root = None
+    log("app window never regained focus after ANR handling")
+    return root
+
+
+def dump_diagnostics(out_dir, label):
+    """Gemini: screenshot + UI XML + logcat + exit-info on failure."""
+    screencap(out_dir, f"{label}.png")
+    try:
+        ET.ElementTree(dump_ui()).write(os.path.join(out_dir, f"{label}.xml"))
+    except Exception as exc:
+        log(f"diagnostics dump failed: {exc}")
+    for name, cmd in (("logcat.txt", ["logcat", "-d"]),
+                      ("exit_info.txt",
+                       ["shell", "dumpsys", "activity", "exit-info", PKG])):
+        try:
+            r = adb(*cmd, timeout=60)
+            with open(os.path.join(out_dir, name), "w") as f:
+                f.write(r.stdout or "")
+        except Exception as exc:
+            log(f"diagnostics {name} failed: {exc}")
+
 
 def remote_file_size(name):
     r = adb("shell", "run-as", PKG, "ls", "-l", f"files/models/{name}", timeout=30)
@@ -505,18 +589,18 @@ def flow_fake_cloud_key(out_dir):
                 "'المفتاح غير صالح' shown for the fake key, no crash")
 
 
-def flow_pause_resume(out_dir):
+def flow_pause_resume(out_dir, expected_total=MODEL_EXACT_BYTES):
     """§3-ب/4 — called from the download poll loop once the .part is
     big enough: pause, verify the kept part + notice, resume.
     Returns True if the pause/resume cycle ran, False if the pause
     button was not tappable (caller logs the skip)."""
-    root = dump_ui()
-    pause_btn = find_node(root, "إيقاف مؤقت")
+    root = clear_anr_and_wait_focus()
+    pause_btn = find_node(root, "pause-qwen3.5-4b", "إيقاف مؤقت")
     if pause_btn is None:
         # One retry: the button only shows while state is Downloading.
         time.sleep(3)
         root = dump_ui()
-        pause_btn = find_node(root, "إيقاف مؤقت")
+        pause_btn = find_node(root, "pause-qwen3.5-4b", "إيقاف مؤقت")
     if pause_btn is None:
         return False
     tap_node(pause_btn)
@@ -528,13 +612,13 @@ def flow_pause_resume(out_dir):
     paused_size = part_file_size()
     if paused_size <= 0:
         fail(f"partial file missing after pause ({MODEL_PART_FILE} size 0)")
-    if paused_size >= MODEL_EXACT_BYTES:
+    if paused_size >= expected_total:
         fail(f"partial file already full after pause ({paused_size} bytes)")
     if model_file_size() != 0:
         fail("finished model file already exists right after pause")
     log(f"paused: .part kept at {paused_size / 1024 / 1024:.1f} MB, notice shown")
     screencap(out_dir, "02a-download-paused.png")
-    resume = find_node(root, "استكمال التحميل")
+    resume = find_node(root, "resume-qwen3.5-4b", "استكمال التحميل")
     if resume is None:
         fail("resume button ('استكمال التحميل') not found after pause")
     tap_node(resume)
@@ -599,7 +683,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("apk", nargs="?", default="app-debug.apk")
     ap.add_argument("--out-dir", default="smoke-out")
+    ap.add_argument("--fixture-url", default="")
+    ap.add_argument("--fixture-size-file", default="")
+    ap.add_argument("--fixture-sha256-file", default="")
     args = ap.parse_args()
+    fixture_size = 0
+    fixture_sha = ""
+    if args.fixture_url:
+        with open(args.fixture_size_file) as f:
+            fixture_size = int(f.read().strip())
+        with open(args.fixture_sha256_file) as f:
+            fixture_sha = f.read().strip()
+        log(f"fixture mode: {args.fixture_url} size={fixture_size} "
+            f"sha256={fixture_sha[:16]}... (pipeline proof only, "
+            f"full {MODEL_EXACT_BYTES}-byte model NOT claimed)")
     os.makedirs(args.out_dir, exist_ok=True)
 
     log("waiting for emulator boot...")
@@ -622,6 +719,11 @@ def main():
         adb("shell", "settings", "put", "global", key, "0", timeout=30)
     adb("shell", "settings", "put", "global",
         "stay_on_while_plugged_in", "3", timeout=30)
+    # Gemini: longer long-press timeout + dismiss keyguard so a slow
+    # emulator cannot turn the download tap into a long-press/lock.
+    adb("shell", "settings", "put", "secure",
+        "long_press_timeout", "1500", timeout=30)
+    adb("shell", "wm", "dismiss-keyguard", timeout=30)
     log("emulator safe mode: animation scales 0, stay-on, app extra on")
 
     log(f"installing {args.apk}...")
@@ -631,8 +733,11 @@ def main():
     # window after install (dexopt/package scan) before first launch,
     # and launch via am (deterministic, lighter than monkey).
     time.sleep(15)
-    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity",
-        "--ez", "musa_emulator_safe_mode", "true", timeout=60)
+    launch = ["shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity",
+              "--ez", "musa_emulator_safe_mode", "true"]
+    if args.fixture_url:
+        launch += ["--es", "musa_fixture_download_url", args.fixture_url]
+    adb(*launch, timeout=60)
     time.sleep(8)
     screencap(args.out_dir, "01-launched.png")
 
@@ -643,14 +748,6 @@ def main():
     # Poll for slow emulator launch; never blind-tap.
     MODEL_MARKERS = ("أهلاً بيك في موسى AI", "استخدم نموذجاً على هاتفك",
                      "Qwen3.5 4B", "download-qwen3.5-4b")
-    def exact_node(root, text):
-        if root is None:
-            return None
-        for node in root.iter("node"):
-            if (node.get("text") or "").strip() == text or \
-               (node.get("content-desc") or "").strip() == text:
-                return node
-        return None
     root = None
     # Deadline-based, not attempt-based: each dump on TCG can take
     # 30-60s, so "24 attempts" was an unbounded/variable wait, and
@@ -687,9 +784,7 @@ def main():
             alive = adb("shell", "pidof", PKG, timeout=30).stdout.strip()
             if not alive:
                 log("app process not alive; relaunching once via am")
-                adb("shell", "am", "start", "-W", "-n",
-                    f"{PKG}/.MainActivity", "--ez",
-                    "musa_emulator_safe_mode", "true", timeout=60)
+                adb(*launch, timeout=60)
             else:
                 log(f"app alive (pid {alive}) but markers absent; not relaunching")
             relaunched = True
@@ -727,16 +822,30 @@ def main():
         # Settle after scroll: a tap during scroll fling is consumed
         # as a scroll-stop, not a click (suspected CI270/273 miss).
         time.sleep(2)
+        # Gemini: clear any ANR and wait for real window focus first;
+        # re-find the button afterwards (bounds may have shifted).
+        root = clear_anr_and_wait_focus(root)
+        dl = find_download_button(root) or dl
         tap_node(dl)
-        for _poll in range(15):
+        for _poll in range(20):
             time.sleep(1)
             root = dump_ui()
-            if find_node(root, "إيقاف مؤقت") is not None:
+            if find_node(root, "pause-qwen3.5-4b", "إيقاف مؤقت") is not None:
                 started_ui = True
+                break
+            err_node = find_node(root, "download-error-qwen3.5-4b")
+            if err_node is not None:
+                network_error = (err_node.get("text")
+                                 or "persistent download error")
                 break
             network_error = find_network_error(root)
             if network_error:
                 break
+            # ANR may appear AFTER the tap: clear it (focus wait)
+            # instead of polling a blocked dialog until timeout.
+            texts = [n.get("text") for n in root.iter() if n.get("text")]
+            if any("isn't responding" in (t or "") for t in texts):
+                root = clear_anr_and_wait_focus(root)
         if started_ui or network_error:
             break
         texts = [n.get("text") for n in root.iter() if n.get("text")]
@@ -746,6 +855,10 @@ def main():
         scroll_down()
         time.sleep(2)
         root = dump_ui()
+    if network_error and not started_ui and args.fixture_url:
+        dump_diagnostics(args.out_dir, "02-download-error-state")
+        fail(f"expected downloading UI against local fixture "
+             f"{args.fixture_url}, got persistent error: {network_error}")
     if network_error and not started_ui:
         screencap(args.out_dir, "02-download-network-blocked.png")
         record_flow("0-model-download", "SKIPPED",
@@ -759,7 +872,7 @@ def main():
               "network-blocked)", flush=True)
         return 0
     if not started_ui:
-        screencap(args.out_dir, "02-download-tap-missed.png")
+        dump_diagnostics(args.out_dir, "02-download-tap-missed")
         try:
             ET.ElementTree(root).write(os.path.join(
                 args.out_dir, "02-download-tap-missed.xml"))
@@ -779,26 +892,34 @@ def main():
     download_started = False
     pause_tried = False
     pause_ran = False
+    # Fixture target is the fixture file, never the 2.75 GB model.
+    target_size = fixture_size if args.fixture_url else MODEL_EXACT_BYTES
+    pause_at = 500_000 if args.fixture_url else PAUSE_AT_BYTES
     while time.time() < deadline:
         size = model_file_size()
         part = part_file_size()
         log(f"model file: {size} bytes (part: {part} bytes)")
-        if size > MODEL_EXACT_BYTES:
+        if size > target_size:
             fail(f"model file larger than expected: {size} bytes "
-                 f"(expected exactly {MODEL_EXACT_BYTES})")
-        if size == MODEL_EXACT_BYTES:
+                 f"(expected exactly {target_size})")
+        if size == target_size:
             download_complete = True
             download_started = True
             break
-        if part >= PAUSE_AT_BYTES:
+        if part >= pause_at and not pause_tried:
             download_started = True
-            if not pause_tried:
-                pause_tried = True
-                pause_ran = flow_pause_resume(args.out_dir)
-                if not pause_ran:
-                    log("pause button not tappable; download start "
-                        "still proven by .part size")
-            break
+            pause_tried = True
+            pause_ran = flow_pause_resume(args.out_dir, target_size)
+            if not pause_ran:
+                log("pause button not tappable; download start "
+                    "still proven by .part size")
+                if not args.fixture_url:
+                    break
+            elif not args.fixture_url:
+                break
+            # Fixture mode: resume was tapped; keep probing until the
+            # fixture completes (تحميل -> إيقاف مؤقت -> استئناف -> اكتمال).
+            log("fixture resumed; waiting for completion")
         if part == 0 and int(deadline - time.time()) % 30 < 5:
             # Surface the app's own error state instead of probing
             # blind for 240s: ModelManager only creates the .part
@@ -832,6 +953,39 @@ def main():
              f".part {part} bytes (need .part >= {PAUSE_AT_BYTES} or "
              f"finished file == {MODEL_EXACT_BYTES}); see "
              f"02-download-not-started.png")
+    if download_complete and args.fixture_url:
+        # Verify fixture bytes actually arrived intact (SHA-256).
+        r = subprocess.run(
+            ["adb", "exec-out", "run-as", PKG, "cat",
+             f"files/models/{MODEL_FILE}"],
+            capture_output=True, timeout=120)
+        digest = hashlib.sha256(r.stdout).hexdigest()
+        if len(r.stdout) != fixture_size or digest != fixture_sha:
+            dump_diagnostics(args.out_dir, "02-fixture-sha-mismatch")
+            fail(f"fixture SHA-256 mismatch: got {len(r.stdout)} bytes "
+                 f"sha256={digest}, expected {fixture_size} bytes "
+                 f"sha256={fixture_sha}")
+        log(f"fixture download complete: {fixture_size} bytes, "
+            "SHA-256 verified")
+        record_flow("0-model-download", "PASS",
+                    f"fixture pipeline تحميل -> إيقاف مؤقت -> استئناف "
+                    f"-> اكتمال, {fixture_size} bytes SHA-256 verified; "
+                    f"full {MODEL_EXACT_BYTES}-byte model NOT claimed")
+        if pause_ran:
+            record_flow("4-pause-resume", "PASS",
+                        "paused mid-fixture, kept-part notice shown, "
+                        "resume completed the fixture download")
+        record_flow("0-download-and-reply", "SKIPPED",
+                    "fixture bytes are not a model; on-device reply "
+                    "unproven in emulator")
+        screencap(args.out_dir, "02-fixture-downloaded.png")
+        print("[smoke] FLOW SUMMARY", flush=True)
+        for name, status, detail in FLOW_RESULTS:
+            print(f"[smoke]   {status:8s} {name}"
+                  + (f" — {detail}" if detail else ""), flush=True)
+        print("[smoke] PASS (fixture download pipeline; full model "
+              "download SKIPPED)", flush=True)
+        return 0
     if download_complete:
         log(f"model download complete at exactly {MODEL_EXACT_BYTES} bytes")
         record_flow("0-model-download", "PASS",
