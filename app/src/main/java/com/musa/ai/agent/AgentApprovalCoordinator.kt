@@ -2,10 +2,16 @@ package com.musa.ai.agent
 
 import com.musa.ai.core.security.ApprovalTokenCipher
 import com.musa.ai.GeminiSecurity
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ActionRiskTier(val labelAr: String) {
     READ_ONLY("قراءة آمنة"),
@@ -29,14 +35,26 @@ sealed class ApprovalOutcome {
     data class Rejected(val requestId: String, val reasonAr: String) : ApprovalOutcome()
 }
 
+private data class IssuedOneTimeToken(
+    val requestId: String,
+    val toolName: String,
+    val expiresAtMs: Long
+)
+
 class AgentApprovalCoordinator(
-    private val tokenCipher: ApprovalTokenCipher
+    private val tokenCipher: ApprovalTokenCipher,
+    private val tokenTtlMs: Long = 60_000L,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     private val _pendingRequest = MutableStateFlow<PendingApprovalRequest?>(null)
     val pendingRequest: StateFlow<PendingApprovalRequest?> = _pendingRequest.asStateFlow()
 
     private val _auditDecisions = MutableStateFlow<List<String>>(emptyList())
     val auditDecisions: StateFlow<List<String>> = _auditDecisions.asStateFlow()
+
+    private val awaitMutex = Mutex()
+    private val pendingDeferreds = ConcurrentHashMap<String, CompletableDeferred<ApprovalOutcome>>()
+    private val activeOneTimeTokens = ConcurrentHashMap<String, IssuedOneTimeToken>()
 
     fun classifyRisk(toolName: String, args: Map<String, String>): ActionRiskTier {
         val normalizedTool = toolName.trim().lowercase()
@@ -63,51 +81,143 @@ class AgentApprovalCoordinator(
         toolName: String,
         targetAppOrResource: String,
         summaryAr: String,
-        args: Map<String, String>
+        args: Map<String, String>,
+        requestId: String = UUID.randomUUID().toString()
     ): PendingApprovalRequest {
         val tier = classifyRisk(toolName, args)
         val rawArgs = args.entries.joinToString(" | ") { "${it.key}: ${it.value}" }
         val safePreview = redactSecrets(rawArgs).take(220)
         val req = PendingApprovalRequest(
-            requestId = UUID.randomUUID().toString(),
+            requestId = requestId,
             toolName = toolName,
             targetAppOrResource = redactSecrets(targetAppOrResource).take(80),
             summaryAr = redactSecrets(summaryAr).take(160),
             redactedArgsPreview = safePreview,
             riskTier = tier,
-            createdAtMs = System.currentTimeMillis()
+            createdAtMs = clockMs()
         )
         _pendingRequest.value = req
         return req
     }
 
+    /**
+     * يُستدعى من محرك الوكيل: يفتح بطاقة الموافقة ويعلّق التنفيذ حتى يضغط المستخدم موافقة أو رفض أو تنتهي المهلة.
+     * يعمل بقفل تسلسلي (Mutex) لمنع تداخل طلبي موافقة في الوقت نفسه.
+     */
+    suspend fun requestAndAwaitApproval(
+        toolName: String,
+        targetAppOrResource: String,
+        summaryAr: String,
+        args: Map<String, String>,
+        timeoutMs: Long = 45_000L
+    ): ApprovalOutcome = awaitMutex.withLock {
+        // Batch6 adaptation: register the deferred BEFORE publishing the
+        // pending request, so a fast approve/reject tap can never complete
+        // into the void and leave the executor waiting for the timeout.
+        val requestId = UUID.randomUUID().toString()
+        val deferred = CompletableDeferred<ApprovalOutcome>()
+        pendingDeferreds[requestId] = deferred
+        val req = requestApproval(
+            toolName = toolName,
+            targetAppOrResource = targetAppOrResource,
+            summaryAr = summaryAr,
+            args = args,
+            requestId = requestId
+        )
+
+        val outcome = withTimeoutOrNull(timeoutMs) { deferred.await() }
+        if (outcome != null) {
+            return@withLock outcome
+        }
+
+        // انتهت المهلة -> رفض تلقائي وإغلاق البطاقة
+        pendingDeferreds.remove(req.requestId)
+        if (_pendingRequest.value?.requestId == req.requestId) {
+            _pendingRequest.value = null
+        }
+        appendAudit("TIMEOUT_REJECT:${req.toolName}:${req.riskTier.name}")
+        ApprovalOutcome.Rejected(
+            requestId = req.requestId,
+            reasonAr = "انتهت مهلة الموافقة البشرية — تم إلغاء التنفيذ تلقائيًا."
+        )
+    }
+
     fun approveCurrent(): ApprovalOutcome? {
         val req = _pendingRequest.value ?: return null
         _pendingRequest.value = null
-        val oneTimeRawToken = "musa_ok_${req.requestId}_${System.currentTimeMillis()}"
+
+        val now = clockMs()
+        val oneTimeRawToken = "musa_ok_${req.requestId}_${now}_${UUID.randomUUID()}"
         val encrypted = tokenCipher.encryptForStorage(oneTimeRawToken)
+        activeOneTimeTokens[sha256Hex(encrypted)] = IssuedOneTimeToken(
+            requestId = req.requestId,
+            toolName = req.toolName,
+            expiresAtMs = now + tokenTtlMs
+        )
+        pruneExpiredTokens(now)
+
         appendAudit("APPROVE:${req.toolName}:${req.riskTier.name}")
-        return ApprovalOutcome.Approved(encryptedToken = encrypted, requestId = req.requestId)
+        val outcome = ApprovalOutcome.Approved(encryptedToken = encrypted, requestId = req.requestId)
+        pendingDeferreds.remove(req.requestId)?.complete(outcome)
+        return outcome
     }
 
     fun rejectCurrent(reasonAr: String = "رفض المستخدم التنفيذ صراحةً."): ApprovalOutcome? {
         val req = _pendingRequest.value ?: return null
         _pendingRequest.value = null
         appendAudit("REJECT:${req.toolName}:${req.riskTier.name}")
-        return ApprovalOutcome.Rejected(requestId = req.requestId, reasonAr = reasonAr)
+        val outcome = ApprovalOutcome.Rejected(requestId = req.requestId, reasonAr = reasonAr)
+        pendingDeferreds.remove(req.requestId)?.complete(outcome)
+        return outcome
+    }
+
+    /**
+     * يستهلك رمز الموافقة المشفّر لمرة واحدة فقط (Atomic Remove):
+     * أي محاولة إعادة استخدام أو تمرير رمز منتهي أو لأداة مختلفة تُرفض فورًا بـ false.
+     */
+    fun consumeOneTimeToken(
+        encryptedToken: String,
+        expectedRequestId: String,
+        expectedToolName: String
+    ): Boolean {
+        if (!encryptedToken.startsWith(ApprovalTokenCipher.PREFIX_ENC_V1)) {
+            appendAudit("TOKEN_REJECT_PREFIX:$expectedToolName")
+            return false
+        }
+        val key = sha256Hex(encryptedToken)
+        val record = activeOneTimeTokens.remove(key) ?: run {
+            appendAudit("TOKEN_REJECT_REPLAY_OR_UNKNOWN:$expectedToolName")
+            return false
+        }
+        val now = clockMs()
+        val valid = record.requestId == expectedRequestId &&
+            record.toolName == expectedToolName &&
+            now <= record.expiresAtMs
+
+        appendAudit(if (valid) "TOKEN_CONSUMED:$expectedToolName" else "TOKEN_REJECT_MISMATCH_OR_EXPIRED:$expectedToolName")
+        return valid
+    }
+
+    private fun pruneExpiredTokens(nowMs: Long) {
+        activeOneTimeTokens.entries.removeIf { it.value.expiresAtMs < nowMs }
     }
 
     private fun appendAudit(entry: String) {
         _auditDecisions.value = (_auditDecisions.value + entry).takeLast(50)
     }
 
-    // Batch5 adaptation: SecurityGuard does not exist in the repo.
-    // Redaction reuses GeminiSecurity.redact (GeminiFull.kt) plus the
+    private fun sha256Hex(input: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    // Batch6 adaptation: SecurityGuard does not exist in the repo
+    // (same as Batch5). Redaction reuses GeminiSecurity.redact plus the
     // Bearer/secret_ patterns proven in the CI412 fix; shell-injection
     // and confirmation checks are local keyword guards.
     private fun redactSecrets(text: String): String = GeminiSecurity.redact(text)
-        .replace(Regex("(?i)Bearer\\s+\\S+"), "Bearer •••")
-        .replace(Regex("(?i)(secret|token)[_-][A-Za-z0-9_-]+"), "$1_•••")
+        .replace(Regex("(?i)Bearer\\s+\\S+"), "Bearer \u2022\u2022\u2022")
+        .replace(Regex("(?i)(secret|token)[_-][A-Za-z0-9_-]+"), "$1_\u2022\u2022\u2022")
 
     private fun isShellInjectionAttempt(text: String): Boolean =
         SHELL_INJECTION_MARKERS.any { text.contains(it) }
