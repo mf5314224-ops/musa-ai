@@ -1,0 +1,11 @@
+{
+  "schema": "musa.on_device_evidence.v1",
+  "device_model": "Honor 600 Pro",
+  "os_version": "MagicOS 11 / Android",
+  "verified_at_utc": "2026-12-15T00:00:00Z",
+  "benchmark_report_path": "benchmark_results/fair_benchmark_YYYYMMDD_HHMMSS.json",
+  "pip_real_mode_verified": false,
+  "pip_remote_action_verified": false,
+  "pip_appops_fallback_verified": false,
+  "notes": "املأ القيم بـ true فقط بعد تنفيذ أوامر الإثبات الفعلية على الهاتف وإرفاق تقرير القياس."
+}
