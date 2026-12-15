@@ -32,6 +32,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.musa.ai.pip.MusaPipCompactOverlay
 import com.musa.ai.pip.MusaPipController
+import com.musa.ai.runtime.PipActionCommand
+import com.musa.ai.runtime.PipModeController
+import com.musa.ai.ui.pip.MusaPipSurface
 import com.musa.ai.ui.chat.MusaChatScreen
 import com.musa.ai.ui.components.LocalEmulatorSafeMode
 import com.musa.ai.ui.theme.MusaTheme
@@ -64,6 +67,12 @@ class MainActivity : ComponentActivity() {
     // the STOP write is idempotent — see INTEGRATION_NOTES_PIP.md §1.
     private val pipStopReceiver = PipStopReceiver()
 
+    // Gemini Batch4b: full PiP controller (RemoteActions, AppOps check,
+    // auto-enter params). Complements Batch4a MusaPipController entry;
+    // STOP still goes through the existing PipStopReceiver kill-switch.
+    lateinit var pipController: PipModeController
+        private set
+
     /** True while the system has put this activity in PiP mode. */
     var inPip by mutableStateOf(false)
         private set
@@ -79,6 +88,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pipController = PipModeController(applicationContext) { cmd ->
+            when (cmd) {
+                PipActionCommand.TOGGLE_PAUSE -> Unit // pause state lives in controller
+                PipActionCommand.STOP_AGENT ->
+                    sendBroadcast(android.content.Intent(PIP_ACTION_STOP).setPackage(packageName))
+            }
+            pipController.syncActivityPipParams(
+                activity = this,
+                isPipEnabledByUser = liveWindowOpen,
+                hasActiveSession = liveWindowOpen,
+            )
+        }
+        pipController.registerControlReceiver()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(
                 pipStopReceiver,
@@ -131,6 +153,13 @@ class MainActivity : ComponentActivity() {
         super.onUserLeaveHint()
         // Batch4: single PiP entry point; honest false keeps full UI.
         if (!inPip) MusaPipController.onUserLeaveHint(this, optedIn = liveWindowOpen)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !inPip) {
+            pipController.enterPipIfEligible(
+                activity = this,
+                isPipEnabledByUser = liveWindowOpen,
+                hasActiveSession = liveWindowOpen,
+            )
+        }
     }
 
     override fun onPictureInPictureModeChanged(
@@ -139,10 +168,12 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
+        if (::pipController.isInitialized) pipController.onPipModeChanged(isInPictureInPictureMode)
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipStopReceiver) }
+        if (::pipController.isInitialized) runCatching { pipController.unregisterControlReceiver() }
         super.onDestroy()
     }
 }
@@ -193,7 +224,9 @@ fun MusaApp() {
                 // navigation is restored automatically when PiP exits
                 // (onPictureInPictureModeChanged sets inPip = false).
                 // Honest label inside the card: still image, not video.
-                MusaPipCompactOverlay()
+                val pipState = activity?.pipController?.state?.collectAsState()?.value
+                if (pipState != null) MusaPipSurface(pipState = pipState)
+                else MusaPipCompactOverlay()
               } else {
               // Nav batch2 #181-#200: swipe back from anywhere on a
               // sub-screen returns to chat (same as system Back above).
