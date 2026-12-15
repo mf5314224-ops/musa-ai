@@ -264,8 +264,23 @@ fun ChatScreen(
     if (isWebViewMode) {
         val codec = signedWebCodec
         if (codec != null) {
+            // Batch1 f8 (block 52), adapted: with a trusted remote host and
+            // no explicit page (blank / default google.com), open the host's
+            // /ui surface. The chat Column above stays composed either way
+            // (listState, draft, streaming preserved) — minimal patch only;
+            // no haze/container/viewModel members exist in the real screen.
+            val webStartUrl = remember(browserUrl, trustedHostOrigin) {
+                val origin = trustedHostOrigin?.trim()?.trimEnd('/')
+                if (!origin.isNullOrBlank() &&
+                    (browserUrl.isBlank() || browserUrl.contains("google.com"))
+                ) {
+                    "$origin/ui"
+                } else {
+                    browserUrl
+                }
+            }
             SecureWebSurface(
-                initialUrl = browserUrl,
+                initialUrl = webStartUrl,
                 trustedHostOrigin = trustedHostOrigin,
                 codec = codec,
                 liveStateJson = liveStateJson,
