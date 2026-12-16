@@ -287,9 +287,23 @@ fun MusaApp() {
                     val composed = if (attachments.isEmpty()) {
                         text
                     } else {
-                        // لا واجهة إرفاق محتوى في ChatViewModel بعد؛ يصل اسم
-                        // المرفق للنموذج ولا يُدّعى أن محتواه قُرئ.
-                        text + "\n" + attachments.joinToString("\n") { "[مرفق: ${it.displayName}]" }
+                        val sections = attachments.map { att ->
+                            if (att.isImage) {
+                                "[صورة مرفقة: ${att.displayName} — النموذج الحالي لا يستقبل الصور مباشرة في هذه الشاشة]"
+                            } else {
+                                val content = runCatching {
+                                    appContext.contentResolver.openInputStream(
+                                        android.net.Uri.parse(att.uriString)
+                                    )?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                                }.getOrNull()
+                                if (!content.isNullOrBlank()) {
+                                    "[محتوى الملف: ${att.displayName}]\n" + content.take(12_000)
+                                } else {
+                                    "[ملف مرفق: ${att.displayName} — تعذّر قراءة نص الملف أو الملف فارغ]"
+                                }
+                            }
+                        }
+                        text + "\n\n" + sections.joinToString("\n\n")
                     }
                     homeViewModel.clearAttachments()
                     vm.setInput(composed)
@@ -312,15 +326,17 @@ fun MusaApp() {
 
     val realMessages = ui.messages.filter { it.text.isNotBlank() }
         .map { SimpleChatMessage(it.id.toString(), it.text, it.role == Role.USER, false) }
-    val realHistory = if (ui.messages.isEmpty()) {
-        emptyList()
-    } else {
-        listOf(
-            ChatHistoryEntry(
-                "current", "المحادثة الحالية",
-                ui.messages.last().text.take(60), "الآن"
+    val homeStateForHistory by homeViewModel.homeUiState.collectAsState()
+    val realHistory = buildList {
+        if (ui.messages.isNotEmpty()) {
+            add(
+                ChatHistoryEntry(
+                    "current", "المحادثة الحالية",
+                    ui.messages.last().text.take(60), "الآن"
+                )
             )
-        )
+        }
+        addAll(homeStateForHistory.historyEntries)
     }
     val realDownloadableModels = ModelCatalog.ALL.map { m ->
         DownloadableModelEntry(
