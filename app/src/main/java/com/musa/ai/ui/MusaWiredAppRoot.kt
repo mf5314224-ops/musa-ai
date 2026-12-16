@@ -250,7 +250,8 @@ fun MusaWiredAppRoot(
                 val handler = onClearHistoryExternal
                 if (handler != null) handler() else viewModel.settings.clearHistory()
             },
-            onStopTask = { viewModel.settings.stopTask(it) },
+            onStopTask = { viewModel.stopTask(it) },
+            onDeleteTask = { viewModel.deleteTask(it) },
             onToggleTool = { toolId, enabled -> viewModel.settings.setToolEnabled(toolId, enabled) },
             onNewChat = {
                 viewModel.startNewChat()
