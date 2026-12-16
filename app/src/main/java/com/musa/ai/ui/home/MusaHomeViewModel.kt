@@ -76,7 +76,8 @@ class MusaHomeViewModel(
             isPhoneControlEnabled = initialPrefs.isPhoneControlEnabled,
             phoneControlLevel = initialPrefs.phoneControlLevel,
             appearanceMode = initialPrefs.appearanceMode,
-            historyEntries = initialConversations.map { it.entry }
+            historyEntries = initialConversations.map { it.entry },
+            taskEntries = workspaceStore.loadTasks()
         )
     )
     val homeUiState: StateFlow<MusaHomeUiState> = _homeUiState.asStateFlow()
@@ -252,6 +253,7 @@ class MusaHomeViewModel(
                 )
                 _homeUiState.update { it.copy(taskEntries = listOf(entry) + it.taskEntries) }
                 appendAssistantReply(conversationId, outcome.replyText, isAgentTask = true, speakIfVoiceActive = false)
+                persistTasks()
             }
 
             is AgentExecutionOutcome.FailedImmediately -> {
@@ -263,6 +265,7 @@ class MusaHomeViewModel(
                 )
                 _homeUiState.update { it.copy(taskEntries = listOf(entry) + it.taskEntries) }
                 appendAssistantReply(conversationId, outcome.replyText, isAgentTask = true, speakIfVoiceActive = false)
+                persistTasks()
             }
 
             is AgentExecutionOutcome.CompletedImmediately -> {
@@ -274,6 +277,7 @@ class MusaHomeViewModel(
                 )
                 _homeUiState.update { it.copy(taskEntries = listOf(entry) + it.taskEntries) }
                 appendAssistantReply(conversationId, outcome.replyText, isAgentTask = true, speakIfVoiceActive = false)
+                persistTasks()
             }
 
             is AgentExecutionOutcome.RequiresApproval -> {
@@ -291,6 +295,7 @@ class MusaHomeViewModel(
                     )
                 }
                 appendAssistantReply(conversationId, outcome.waitingReplyText, isAgentTask = true, speakIfVoiceActive = false)
+                persistTasks()
             }
         }
     }
@@ -309,6 +314,7 @@ class MusaHomeViewModel(
             )
         }
         val activeConvId = _homeUiState.value.activeConversationId ?: return
+        persistTasks()
         appendAssistantReply(activeConvId, resultText, isAgentTask = true, speakIfVoiceActive = false)
     }
 
@@ -331,6 +337,7 @@ class MusaHomeViewModel(
             isAgentTask = true,
             speakIfVoiceActive = false
         )
+        persistTasks()
     }
 
     /* --- 2. الميكروفون ووضع الدردشة الصوتية --- */
@@ -605,6 +612,32 @@ class MusaHomeViewModel(
                 }
             )
         }
+        persistTasks()
+    }
+
+    fun deleteTask(taskId: String) {
+        cancelApprovalLinkedToTask(taskId)
+        _homeUiState.update { current ->
+            current.copy(taskEntries = current.taskEntries.filterNot { it.id == taskId })
+        }
+        workspaceStore.saveTasks(_homeUiState.value.taskEntries)
+    }
+
+    fun deleteConversation(conversationId: String) {
+        workspaceStore.deleteConversation(conversationId)
+        val remaining = workspaceStore.loadConversations()
+        val wasActive = _homeUiState.value.activeConversationId == conversationId
+        _homeUiState.update { current ->
+            current.copy(
+                historyEntries = remaining.map { it.entry },
+                activeConversationId = if (wasActive) null else current.activeConversationId,
+                messages = if (wasActive) emptyList() else current.messages
+            )
+        }
+    }
+
+    private fun persistTasks() {
+        workspaceStore.saveTasks(_homeUiState.value.taskEntries)
     }
 
     fun setToolEnabled(toolId: String, enabled: Boolean) {

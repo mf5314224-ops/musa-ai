@@ -472,6 +472,10 @@ interface MusaLocalWorkspaceStore {
     fun saveLibraryItems(items: List<LibrarySavedItem>)
     fun loadSavedImages(): List<SavedImageItem>
     fun saveImages(items: List<SavedImageItem>)
+    fun deleteConversation(conversationId: String) {}
+    fun loadTasks(): List<AgentTaskEntry> = emptyList()
+    fun saveTasks(tasks: List<AgentTaskEntry>) {}
+    fun deleteTask(taskId: String) { saveTasks(loadTasks().filterNot { it.id == taskId }) }
 }
 
 class InMemoryWorkspaceStore(
@@ -503,6 +507,10 @@ class InMemoryWorkspaceStore(
     override fun saveLibraryItems(items: List<LibrarySavedItem>) { library = items.toList() }
     override fun loadSavedImages(): List<SavedImageItem> = images
     override fun saveImages(items: List<SavedImageItem>) { images = items.toList() }
+    override fun deleteConversation(conversationId: String) { conversations.remove(conversationId) }
+    private var tasks: List<AgentTaskEntry> = emptyList()
+    override fun loadTasks(): List<AgentTaskEntry> = tasks
+    override fun saveTasks(tasks: List<AgentTaskEntry>) { this.tasks = tasks.toList() }
 }
 
 class SharedPrefsWorkspaceStore(
@@ -578,6 +586,15 @@ class SharedPrefsWorkspaceStore(
         cache.saveImages(items)
         prefs.edit().putString("images_blob", encodeImages(items)).apply()
     }
+    override fun deleteConversation(conversationId: String) {
+        cache.deleteConversation(conversationId)
+        prefs.edit().putString("conversations_blob", encodeConversations(cache.loadConversations())).apply()
+    }
+    override fun loadTasks(): List<AgentTaskEntry> =
+        decodeTasks(prefs.getString("tasks_blob", "") ?: "")
+    override fun saveTasks(tasks: List<AgentTaskEntry>) {
+        prefs.edit().putString("tasks_blob", encodeTasks(tasks)).apply()
+    }
 
     companion object {
         private const val F = "\u001F"
@@ -609,6 +626,17 @@ class SharedPrefsWorkspaceStore(
         fun decodeImages(raw: String): List<SavedImageItem> =
             if (raw.isBlank()) emptyList() else raw.split(R).mapNotNull { rec ->
                 val p = rec.split(F); if (p.size < 4) null else SavedImageItem(p[0], p[1], p[2], p[3])
+            }
+        fun encodeTasks(items: List<AgentTaskEntry>): String =
+            items.joinToString(R) { fields(it.id, it.title, it.status.name, it.timeLabel) }
+        fun decodeTasks(raw: String): List<AgentTaskEntry> =
+            if (raw.isBlank()) emptyList() else raw.split(R).mapNotNull { rec ->
+                val p = rec.split(F)
+                if (p.size < 4) null else AgentTaskEntry(
+                    p[0], p[1],
+                    AgentTaskStatus.entries.firstOrNull { it.name == p[2] } ?: AgentTaskStatus.COMPLETED,
+                    p[3]
+                )
             }
         fun encodeConversations(items: List<StoredConversation>): String =
             items.joinToString(R) { conv ->
