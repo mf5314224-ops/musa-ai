@@ -107,6 +107,7 @@ fun MusaSettingsScreen(
     onSelectHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
     onStopTask: (String) -> Unit,
+    onDeleteTask: (String) -> Unit = {},
     onToggleTool: (toolId: String, enabled: Boolean) -> Unit,
     onNewChat: () -> Unit,
     onBack: () -> Unit,
@@ -312,7 +313,8 @@ fun MusaSettingsScreen(
                         SettingsSection.TASKS -> TasksSectionList(
                             tasks = taskEntries,
                             query = searchQuery,
-                            onStopTask = onStopTask
+                            onStopTask = onStopTask,
+                            onDeleteTask = onDeleteTask
                         )
 
                         SettingsSection.TOOLS -> ToolsSectionList(
@@ -1728,7 +1730,8 @@ private fun HistorySectionList(
 private fun TasksSectionList(
     tasks: List<AgentTaskEntry>,
     query: String,
-    onStopTask: (String) -> Unit
+    onStopTask: (String) -> Unit,
+    onDeleteTask: (String) -> Unit = {}
 ) {
     val q = query.trim().lowercase()
     val filtered = if (q.isEmpty()) tasks else tasks.filter { it.title.lowercase().contains(q) }
@@ -1803,13 +1806,22 @@ private fun TasksSectionList(
                             color = MusaPalette.TextMuted
                         )
 
-                        if (task.status == AgentTaskStatus.RUNNING || task.status == AgentTaskStatus.WAITING_APPROVAL) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (task.status == AgentTaskStatus.RUNNING || task.status == AgentTaskStatus.WAITING_APPROVAL) {
+                                ActionChip(
+                                    label = SimpleArabicCopy.TASK_STOP_ACTION,
+                                    background = MusaPalette.DangerRed.copy(alpha = 0.14f),
+                                    contentColor = MusaPalette.DangerRed,
+                                    onClick = { onStopTask(task.id) },
+                                    tag = "musa-stop-task-${task.id}"
+                                )
+                            }
                             ActionChip(
-                                label = SimpleArabicCopy.TASK_STOP_ACTION,
-                                background = MusaPalette.DangerRed.copy(alpha = 0.14f),
-                                contentColor = MusaPalette.DangerRed,
-                                onClick = { onStopTask(task.id) },
-                                tag = "musa-stop-task-${task.id}"
+                                label = "حذف",
+                                background = MusaPalette.GlassSurface,
+                                contentColor = MusaPalette.TextSecondary,
+                                onClick = { onDeleteTask(task.id) },
+                                tag = "musa-delete-task-${task.id}"
                             )
                         }
                     }
