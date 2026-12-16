@@ -10,6 +10,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import com.musa.ai.agent.ActionRiskTier
 import com.musa.ai.agent.PendingApprovalRequest
+import com.musa.ai.control.MusaAccessibilityService
 import com.musa.ai.ui.copy.SimpleArabicCopy
 import java.util.Locale
 import java.util.UUID
@@ -112,6 +113,35 @@ class LocalFirstChatBackend(
 
 /* --- 2. منفّذ مهام وضع الوكيل المحروس بمستوى التحكم وبوابة الموافقة --- */
 
+sealed interface AgentStepExecutionResult {
+    data class Success(val detailMessage: String) : AgentStepExecutionResult
+    data class Failed(val reason: String) : AgentStepExecutionResult
+    data class AwaitingApproval(val request: PendingApprovalRequest) : AgentStepExecutionResult
+}
+
+interface RealAgentActionBridge {
+    fun openApp(packageName: String): Boolean
+    fun tapAt(x: Float, y: Float): Boolean
+    fun typeIntoFirstEditable(text: String): Boolean
+}
+
+class AccessibilityRealAgentActionBridge : RealAgentActionBridge {
+    override fun openApp(packageName: String): Boolean {
+        val service = MusaAccessibilityService.connectedInstance ?: return false
+        return service.openApp(packageName)
+    }
+
+    override fun tapAt(x: Float, y: Float): Boolean {
+        val service = MusaAccessibilityService.connectedInstance ?: return false
+        return service.tapAt(x, y)
+    }
+
+    override fun typeIntoFirstEditable(text: String): Boolean {
+        val service = MusaAccessibilityService.connectedInstance ?: return false
+        return service.typeIntoFirstEditable(text)
+    }
+}
+
 sealed interface AgentExecutionOutcome {
     data class CompletedImmediately(val replyText: String) : AgentExecutionOutcome
     data class RequiresApproval(
@@ -119,6 +149,7 @@ sealed interface AgentExecutionOutcome {
         val waitingReplyText: String
     ) : AgentExecutionOutcome
     data class BlockedByControlSetting(val replyText: String) : AgentExecutionOutcome
+    data class FailedImmediately(val replyText: String) : AgentExecutionOutcome
 }
 
 interface AgentTaskExecutor {
@@ -133,8 +164,69 @@ interface AgentTaskExecutor {
 }
 
 class GuardedAgentTaskExecutor(
-    private val realActionRunner: ((PendingApprovalRequest) -> String)? = null
+    private val realActionRunner: ((PendingApprovalRequest) -> String)? = null,
+    private val actionBridge: RealAgentActionBridge = AccessibilityRealAgentActionBridge()
 ) : AgentTaskExecutor {
+
+private fun isDangerousCommand(commandText: String, riskTier: ActionRiskTier): Boolean {
+    val lower = commandText.lowercase()
+    val dangerousKeywords = listOf(
+        "إرسال", "ارسل", "أرسل", "send",
+        "دفع", "تحويل", "شراء", "pay", "checkout",
+        "حذف", "مسح", "إزالة", "delete", "remove",
+        "كلمة المرور", "رمز التحقق", "قفل الشاشة", "الأمان", "permission", "password", "security"
+    )
+    return riskTier == ActionRiskTier.DESTRUCTIVE ||
+        riskTier == ActionRiskTier.EXTERNAL_COMM ||
+        dangerousKeywords.any { lower.contains(it) }
+}
+
+fun executeGuardedStep(
+    request: PendingApprovalRequest,
+    actionBridge: RealAgentActionBridge,
+    alreadyApproved: Boolean
+): AgentStepExecutionResult {
+    if (!MusaAccessibilityService.isServiceConnected()) {
+        return AgentStepExecutionResult.Failed(
+            "خدمة إمكانية الوصول غير مفعّلة حاليًا، لذلك لم يتم تنفيذ أي خطوة على الهاتف."
+        )
+    }
+
+    val lowerSummary = request.summaryAr.lowercase()
+    if (listOf("كلمة المرور", "رمز التحقق", "password", "otp").any { lowerSummary.contains(it) }) {
+        return AgentStepExecutionResult.Failed(
+            "ممنوع تنفيذ كلمات المرور أو أكواد التحقق تلقائيًا. أدخلها بنفسك."
+        )
+    }
+    val isDangerous = isDangerousCommand(request.summaryAr, request.riskTier)
+    if (isDangerous && !alreadyApproved) {
+        return AgentStepExecutionResult.AwaitingApproval(request)
+    }
+
+    val target = request.targetAppOrResource.trim()
+    val summaryLower = request.summaryAr.lowercase()
+
+    val ok = when {
+        target.startsWith("com.") || target.startsWith("org.") -> {
+            actionBridge.openApp(target)
+        }
+        summaryLower.contains("اكتب") || summaryLower.contains("أدخل") || summaryLower.contains("type") -> {
+            val quoted = Regex("[\"«](.+?)[\"»]").find(request.summaryAr)?.groupValues?.get(1)
+            if (quoted.isNullOrBlank()) false else actionBridge.typeIntoFirstEditable(quoted)
+        }
+        else -> false
+    }
+
+    return if (ok) {
+        AgentStepExecutionResult.Success(
+            "تم تنفيذ الخطوة على ${SimpleArabicCopy.friendlyTargetName(target)} عبر خدمة إمكانية الوصول."
+        )
+    } else {
+        AgentStepExecutionResult.Failed(
+            "تعذّر إتمام الخطوة على ${SimpleArabicCopy.friendlyTargetName(target)} عبر خدمة إمكانية الوصول."
+        )
+    }
+}
 
     override fun planTask(
         taskId: String,
@@ -175,7 +267,7 @@ class GuardedAgentTaskExecutor(
             )
         }
 
-        val mustAskApproval = when (controlLevel) {
+        val mustAskApproval = isDangerousCommand(commandText, riskTier) || when (controlLevel) {
             PhoneControlLevel.ASK_EVERY_STEP -> riskTier != ActionRiskTier.READ_ONLY
             PhoneControlLevel.ASK_IMPORTANT_ONLY ->
                 riskTier == ActionRiskTier.EXTERNAL_COMM ||
@@ -185,10 +277,26 @@ class GuardedAgentTaskExecutor(
         }
 
         if (!mustAskApproval) {
-            val friendlyTarget = SimpleArabicCopy.friendlyTargetName(detectedTarget)
-            return AgentExecutionOutcome.CompletedImmediately(
-                "وضع الاطّلاع: لم يُنفّذ شيء تلقائيًا على $friendlyTarget. الخطوة المطلوبة: ${SimpleArabicCopy.cleanUserSummary(commandText)}."
+            val directRequest = PendingApprovalRequest(
+                requestId = "direct-$taskId",
+                toolName = "device_guarded_step",
+                targetAppOrResource = detectedTarget,
+                summaryAr = SimpleArabicCopy.cleanUserSummary(commandText),
+                redactedArgsPreview = "",
+                riskTier = riskTier,
+                createdAtMs = System.currentTimeMillis()
             )
+            return when (val result = executeGuardedStep(directRequest, actionBridge, alreadyApproved = false)) {
+                is AgentStepExecutionResult.Success ->
+                    AgentExecutionOutcome.CompletedImmediately(result.detailMessage)
+                is AgentStepExecutionResult.Failed ->
+                    AgentExecutionOutcome.FailedImmediately(result.reason)
+                is AgentStepExecutionResult.AwaitingApproval ->
+                    AgentExecutionOutcome.RequiresApproval(
+                        result.request,
+                        "المهمة جاهزة وبانتظار موافقتك قبل التنفيذ."
+                    )
+            }
         }
 
         val request = PendingApprovalRequest(
@@ -210,8 +318,12 @@ class GuardedAgentTaskExecutor(
         if (realActionRunner != null) {
             return realActionRunner.invoke(request)
         }
-        val target = SimpleArabicCopy.friendlyTargetName(request.targetAppOrResource)
-        return "تمت الموافقة على «${SimpleArabicCopy.cleanUserSummary(request.summaryAr)}» في $target، والتنفيذ الحقيقي يتم عبر بوابة الموافقة في الشاشة الرئيسية."
+        return when (val result = executeGuardedStep(request, actionBridge, alreadyApproved = true)) {
+            is AgentStepExecutionResult.Success -> result.detailMessage
+            is AgentStepExecutionResult.Failed -> result.reason
+            is AgentStepExecutionResult.AwaitingApproval ->
+                "المهمة ما زالت بانتظار موافقة صريحة ولم يتم تنفيذ أي خطوة."
+        }
     }
 }
 

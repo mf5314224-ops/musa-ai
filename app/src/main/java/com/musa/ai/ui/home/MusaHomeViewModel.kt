@@ -254,6 +254,17 @@ class MusaHomeViewModel(
                 appendAssistantReply(conversationId, outcome.replyText, isAgentTask = true, speakIfVoiceActive = false)
             }
 
+            is AgentExecutionOutcome.FailedImmediately -> {
+                val entry = AgentTaskEntry(
+                    id = taskId,
+                    title = SimpleArabicCopy.cleanUserSummary(commandText),
+                    status = AgentTaskStatus.CANCELLED,
+                    timeLabel = "الآن"
+                )
+                _homeUiState.update { it.copy(taskEntries = listOf(entry) + it.taskEntries) }
+                appendAssistantReply(conversationId, outcome.replyText, isAgentTask = true, speakIfVoiceActive = false)
+            }
+
             is AgentExecutionOutcome.CompletedImmediately -> {
                 val entry = AgentTaskEntry(
                     id = taskId,

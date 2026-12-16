@@ -1,5 +1,10 @@
 package com.musa.ai.ui.home
 
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
+import com.musa.ai.control.MusaAccessibilityService
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -347,6 +352,44 @@ fun MusaHomeScreen(
                         )
                     }
 
+
+                    val context = LocalContext.current
+                    if (uiState.isAgentModeEnabled && !MusaAccessibilityService.isServiceConnected()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MusaPalette.WarningAmber.copy(alpha = 0.14f))
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "خدمة إمكانية الوصول غير مفعّلة؛ لن يتمكن الوكيل من تنفيذ الخطوات على الهاتف حتى تفعيلها.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MusaPalette.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(onClick = {
+                                                    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    context.startActivity(intent)
+                                                }),
+                                shape = RoundedCornerShape(999.dp),
+                                color = MusaPalette.WarningAmber
+                            ) {
+                                Text(
+                                    text = "إعدادات الوصول",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.Black,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
 
                     if (statusNotice != null || activeProjectName != null || pendingAttachments.isNotEmpty()) {
                         Column(
