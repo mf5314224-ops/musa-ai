@@ -271,6 +271,8 @@ fun MusaApp() {
                     homeViewModel.setStatusNotice(
                         "التحكم بالهاتف متوقف حاليًا. فعّله من الإعدادات ثم أعد المحاولة."
                     )
+                } else if (state.isAgentModeEnabled) {
+                    homeViewModel.sendMessage(text)
                 } else {
                     if (state.isMemoryEnabled) {
                         val memoryPrefix = listOf("تذكر أن ", "تذكر ان ", "احفظ في الذاكرة ")
