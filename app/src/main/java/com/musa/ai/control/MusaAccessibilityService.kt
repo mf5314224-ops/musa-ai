@@ -257,6 +257,11 @@ class MusaAccessibilityService : AccessibilityService() {
         var instance: MusaAccessibilityService? = null
             private set
 
+        val connectedInstance: MusaAccessibilityService?
+            get() = instance
+
+        fun isServiceConnected(): Boolean = instance != null
+
         /** Default wait timeout for [waitForNode]. */
         const val DEFAULT_WAIT_TIMEOUT_MS = 5_000L
 
