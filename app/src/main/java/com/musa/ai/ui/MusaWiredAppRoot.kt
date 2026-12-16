@@ -67,13 +67,9 @@ fun MusaWiredAppRoot(
     val requestedSettingsSection by viewModel.navigateToSettingsSection.collectAsState()
 
     val uiState = rawUiState.copy(
-        messages = externalMessages ?: rawUiState.messages,
+        messages = if (externalMessages == null) rawUiState.messages else externalMessages + rawUiState.messages.filter { it.isAgentTask },
         isThinking = externalIsThinking ?: rawUiState.isThinking,
-        pendingApproval = if (hasExternalPendingApproval) {
-            externalPendingApproval
-        } else {
-            rawUiState.pendingApproval
-        },
+        pendingApproval = externalPendingApproval ?: rawUiState.pendingApproval,
         historyEntries = externalHistoryEntries ?: rawUiState.historyEntries,
         downloadableModels = externalDownloadableModels ?: rawUiState.downloadableModels
     )
@@ -193,11 +189,11 @@ fun MusaWiredAppRoot(
                     onNewChatExternal?.invoke()
                 },
                 onApproveRequest = {
-                    if (!hasExternalPendingApproval) viewModel.approvePendingAction()
+                    viewModel.approvePendingAction()
                     onApproveExternal?.invoke()
                 },
                 onRejectRequest = {
-                    if (!hasExternalPendingApproval) viewModel.rejectPendingAction()
+                    viewModel.rejectPendingAction()
                     onRejectExternal?.invoke()
                 },
                 onOpenSubscription = { viewModel.openSubscriptionSheet() },
