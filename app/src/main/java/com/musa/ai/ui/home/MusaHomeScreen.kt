@@ -279,7 +279,7 @@ fun MusaHomeScreen(
                     )
 
                     // شريط خفيف عند تفعيل وضع الوكيل يوضح التحول من محادثة إلى مهمة
-                    if (uiState.isAgentModeEnabled) {
+                    if (false) {
                         AgentModeBanner(
                             colors = colors,
                             selectedModelTitle = uiState.selectedModel.title
@@ -620,8 +620,8 @@ private fun CleanTopBar(
             }
         }
 
-        // نهاية الشريط (يسار في العربية): زر وضع الوكيل وحده لتحويل المحادثة إلى مهمة
-        Surface(
+        // وضع الوكيل مدمج في المحادثة: لا زر منفصل
+        if (false) Surface(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .clip(RoundedCornerShape(999.dp))
