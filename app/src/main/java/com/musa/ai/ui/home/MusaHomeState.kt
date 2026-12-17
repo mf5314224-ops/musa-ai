@@ -215,52 +215,27 @@ val DefaultModelOptions: List<ModelOption> =
             ModelOption(id = "cloud:" + it.id, title = it.displayName, description = "سحابي مجاني • " + it.provider.displayName)
         }
 
-val DefaultDownloadableModels: List<DownloadableModelEntry> = listOf(
-    DownloadableModelEntry(
-        id = "offline_light",
-        title = "النموذج الخفيف",
-        description = "يعمل على هاتفك بدون إنترنت للأسئلة السريعة.",
-        sizeLabel = "حجم خفيف",
-        status = ModelDownloadStatus.DOWNLOADED,
-        downloadProgressPercent = 100,
-        isActive = true
-    ),
-    DownloadableModelEntry(
-        id = "offline_balanced",
-        title = "النموذج المتوازن",
-        description = "دقة أفضل في الفهم والتلخيص مع عمل كامل على الجهاز.",
-        sizeLabel = "حجم متوسط",
-        status = ModelDownloadStatus.NOT_DOWNLOADED
-    ),
-    DownloadableModelEntry(
-        id = "offline_pro",
-        title = "النموذج المتقدم",
-        description = "أعلى جودة للإجابات الطويلة وتنظيم المهام بدون اتصال.",
-        sizeLabel = "حجم كبير",
-        status = ModelDownloadStatus.NOT_DOWNLOADED
-    )
-)
+val DefaultDownloadableModels: List<DownloadableModelEntry> =
+    ModelCatalog.ALL.map {
+        DownloadableModelEntry(
+            id = it.id,
+            title = it.displayName,
+            description = it.description,
+            sizeLabel = it.sizeLabel,
+            status = ModelDownloadStatus.NOT_DOWNLOADED,
+            isActive = it.id == "qwen3.5-4b"
+        )
+    }
 
-val DefaultCloudModels: List<CloudModelEntry> = listOf(
-    CloudModelEntry(
-        id = "cloud_fast",
-        title = "السحابي السريع",
-        description = "ردود فورية وخفيفة للأسئلة اليومية عبر الإنترنت.",
-        speedLabel = "سريع جدًا"
-    ),
-    CloudModelEntry(
-        id = "cloud_smart",
-        title = "السحابي الذكي",
-        description = "توازن ممتاز في الكتابة والتحليل والمهام اليومية.",
-        speedLabel = "متوازن"
-    ),
-    CloudModelEntry(
-        id = "cloud_deep",
-        title = "السحابي المتعمق",
-        description = "تحليل مفصّل وخطط دقيقة للمواضيع المركّبة.",
-        speedLabel = "دقيق"
-    )
-)
+val DefaultCloudModels: List<CloudModelEntry> =
+    CloudModels.TEXT_CHAT_MODELS.map {
+        CloudModelEntry(
+            id = it.id,
+            title = it.displayName,
+            description = it.description,
+            speedLabel = it.provider.displayName
+        )
+    }
 
 val DefaultConnections: List<ConnectionEntry> = listOf(
     ConnectionEntry(
