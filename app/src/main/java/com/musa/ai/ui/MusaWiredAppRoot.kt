@@ -174,12 +174,8 @@ fun MusaWiredAppRoot(
                 onToggleAgentMode = { viewModel.toggleAgentMode() },
                 onSelectModel = { viewModel.selectModel(it) },
                 onSelectDrawerItem = { viewModel.onDrawerItemSelected(it) },
-                onSelectHistory = { historyId ->
-                    if (externalHistoryEntries == null) {
-                        viewModel.openConversation(historyId)
-                    }
-                    // مع المحادثة الحقيقية: السجل المعروض هو المحادثة الحالية فقط.
-                },
+                onSelectHistory = { historyId -> viewModel.openConversation(historyId) },
+                onRenameConversation = { id, title -> viewModel.renameConversation(id, title) },
                 onOpenSettings = {
                     settingsSection = SettingsSection.OVERVIEW
                     destination = MusaDestination.SETTINGS
@@ -241,9 +237,7 @@ fun MusaWiredAppRoot(
             toolOptions = uiState.toolOptions,
             initialSection = settingsSection,
             onSelectHistory = { historyId ->
-                if (externalHistoryEntries == null) {
-                    viewModel.openConversation(historyId)
-                }
+                viewModel.openConversation(historyId)
                 destination = MusaDestination.CHAT
             },
             onClearHistory = {
