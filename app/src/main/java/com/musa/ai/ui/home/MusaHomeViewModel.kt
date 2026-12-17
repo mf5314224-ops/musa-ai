@@ -483,6 +483,10 @@ class MusaHomeViewModel(
         _navigateToSettingsSection.value = null
     }
 
+    fun openSettingsSection(section: SettingsSection) {
+        _navigateToSettingsSection.value = section
+    }
+
     fun closeOverlay() {
         _extrasState.update { it.copy(activeOverlay = HomeActiveOverlay.None) }
     }
