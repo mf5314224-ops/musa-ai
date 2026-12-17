@@ -342,7 +342,12 @@ fun MusaApp() {
     }
 
     val realMessages = ui.messages.filter { it.text.isNotBlank() }
-        .map { SimpleChatMessage(it.id.toString(), it.text, it.role == Role.USER, false) }
+        .map {
+            val shown = if (it.role == Role.USER && it.text.startsWith("[")) {
+                it.text.substringAfter("]\n\n", it.text)
+            } else it.text
+            SimpleChatMessage(it.id.toString(), shown, it.role == Role.USER, false)
+        }
     val homeStateForHistory by homeViewModel.homeUiState.collectAsState()
     val realHistory = buildList {
         if (ui.messages.isNotEmpty()) {
@@ -438,7 +443,19 @@ fun MusaApp() {
                                     ModelCatalog.ALL.firstOrNull { it.id == id.removePrefix("local:") }
                                         ?.let { vm.selectModel(it) }
                                 } else if (id.startsWith("cloud:")) {
-                                    vm.selectCloudModel(id.removePrefix("cloud:"))
+                                    val cm = CloudModels.byId(id.removePrefix("cloud:"))
+                                    val key = when (cm?.provider) {
+                                        com.musa.ai.cloud.CloudProvider.OPENROUTER -> ui.openRouterKey
+                                        com.musa.ai.cloud.CloudProvider.GROQ -> ui.groqKey
+                                        else -> ui.geminiKey
+                                    }
+                                    if (key.isBlank()) {
+                                        homeViewModel.setStatusNotice(
+                                            "النموذج ده محتاج مفتاح. ضيف المفتاح من الإعدادات ← النماذج السحابية ← أيقونة المفتاح 🔑"
+                                        )
+                                    } else {
+                                        vm.selectCloudModel(id.removePrefix("cloud:"))
+                                    }
                                 }
                             },
                             onSendExternal = sendReal,
