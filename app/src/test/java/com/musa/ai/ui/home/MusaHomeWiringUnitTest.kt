@@ -67,7 +67,7 @@ class MusaHomeWiringUnitTest {
 
         vm.selectModel("local:qwen3.5-4b")
         assertEquals("local:qwen3.5-4b", vm.homeUiState.value.selectedModelId)
-        assertEquals("deep", store.loadPreferences().selectedModelId)
+        assertEquals("local:qwen3.5-4b", store.loadPreferences().selectedModelId)
 
         vm.sendMessage("رتب لي يومي")
         assertEquals(2, vm.homeUiState.value.messages.size)
