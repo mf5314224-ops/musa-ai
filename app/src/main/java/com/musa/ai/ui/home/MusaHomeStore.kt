@@ -121,6 +121,8 @@ sealed interface AgentStepExecutionResult {
 
 interface RealAgentActionBridge {
     fun openApp(packageName: String): Boolean
+    fun openAppByName(query: String): Pair<Boolean, String> = false to "البحث عن التطبيقات غير متاح."
+    fun readScreenTexts(): List<String> = emptyList()
     fun tapAt(x: Float, y: Float): Boolean
     fun typeIntoFirstEditable(text: String): Boolean
 }
@@ -148,6 +150,42 @@ class AccessibilityRealAgentActionBridge(
         }
         val service = MusaAccessibilityService.connectedInstance ?: return false
         return service.openApp(packageName)
+    }
+
+
+    override fun readScreenTexts(): List<String> =
+        MusaAccessibilityService.connectedInstance?.readCurrentScreenTexts() ?: emptyList()
+
+    override fun openAppByName(query: String): Pair<Boolean, String> {
+        val ctx = appContext ?: return false to "لا يوجد سياق للبحث في التطبيقات."
+        fun norm(s: String): String = s.lowercase()
+            .replace(Regex("[\u064B-\u065F\u0670]"), "")
+            .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+            .replace('ى', 'ي').replace('ة', 'ه').trim()
+        val q = norm(query)
+        if (q.isBlank()) return false to "اكتب اسم التطبيق بعد كلمة افتح."
+        val pm = ctx.packageManager
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(launcher, 0).map {
+            it.activityInfo.packageName to it.loadLabel(pm).toString()
+        }.distinctBy { it.first }
+        val exact = apps.filter { norm(it.second) == q }
+        val partial = apps.filter { norm(it.second).contains(q) || q.contains(norm(it.second)) }
+        val candidates = when {
+            exact.size == 1 -> exact
+            exact.size > 1 -> exact
+            partial.isNotEmpty() -> partial.sortedBy { it.second.length }
+            else -> emptyList()
+        }
+        if (candidates.isEmpty()) return false to "لم أعثر على تطبيق مثبت يطابق «$query» على الهاتف."
+        if (candidates.size > 1 && exact.size != 1 && partial.size > 1 &&
+            norm(candidates[0].second).length == norm(candidates[1].second).length) {
+            return false to "وجدت أكثر من تطبيق قريب من «$query»: " +
+                candidates.take(5).joinToString("، ") { it.second } + ". أي واحد تقصد أن أفتحه؟"
+        }
+        val (pkg, label) = candidates.first()
+        return if (openApp(pkg)) true to "تم فتح $label." else false to "تعذّر فتح $label."
     }
 
     override fun tapAt(x: Float, y: Float): Boolean {
@@ -270,6 +308,25 @@ fun executeGuardedStep(
         if (!isPhoneControlEnabled) {
             return AgentExecutionOutcome.BlockedByControlSetting(
                 "التحكم بالهاتف متوقف حاليًا. يمكنك تفعيله من الإعدادات ثم إعادة المحاولة."
+            )
+        }
+
+        val trimmedCommand = commandText.trim()
+        val openMatch = Regex("^(افتح|شغّل|شغل|open)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .find(trimmedCommand)
+        if (openMatch != null && !listOf("ابعت", "أرسل", "اكتب", "حذف", "دفع")
+                .any { trimmedCommand.lowercase().contains(it) }) {
+            val query = openMatch.groupValues[2].trim()
+            val (ok, message) = actionBridge.openAppByName(query)
+            return if (ok) AgentExecutionOutcome.CompletedImmediately(message)
+            else AgentExecutionOutcome.FailedImmediately(message)
+        }
+        if (trimmedCommand.contains("اقرأ الشاشة") || trimmedCommand.contains("اقرا الشاشة")) {
+            val texts = actionBridge.readScreenTexts()
+            return if (texts.isEmpty()) AgentExecutionOutcome.FailedImmediately(
+                "لم أجد نصوصًا واضحة على الشاشة الحالية، أو خدمة إمكانية الوصول غير مفعّلة."
+            ) else AgentExecutionOutcome.CompletedImmediately(
+                "نصوص الشاشة الحالية:\n" + texts.joinToString("\n• ", prefix = "• ")
             )
         }
 
