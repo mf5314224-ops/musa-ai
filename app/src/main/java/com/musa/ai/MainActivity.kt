@@ -288,7 +288,9 @@ fun MusaApp() {
                             )
                         }
                     }
-                    val persona = if (vm.ui.value.cloudEnabled) "[أنت موسى، وكيل ذكاء اصطناعي شخصي لمحمود. جاوب واسأل واستفسر قبل التنفيذ لو الطلب ناقص أو مش واضح، وخطط قبل أي خطوة. اتكلم عربي مصري بسيط ومختصر.]\n\n" else ""
+                    val persona = if (vm.ui.value.cloudEnabled) {
+                        "[" + com.musa.ai.agent.MusaSystemInstructions.FULL + "]\n\n"
+                    } else ""
                     val attachments = homeViewModel.extrasState.value.pendingAttachments
                     val composed = if (attachments.isEmpty()) {
                         persona + text
