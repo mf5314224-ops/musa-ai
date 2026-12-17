@@ -411,6 +411,23 @@ fun MusaApp() {
                             externalHistoryEntries = realHistory,
                             externalDownloadableModels = realDownloadableModels,
                             externalModelOptions = realModelOptions,
+                            externalCloudModels = CloudModels.TEXT_CHAT_MODELS.map { cm ->
+                                val key = when (cm.provider) {
+                                    com.musa.ai.cloud.CloudProvider.OPENROUTER -> ui.openRouterKey
+                                    com.musa.ai.cloud.CloudProvider.GROQ -> ui.groqKey
+                                    else -> ui.geminiKey
+                                }
+                                com.musa.ai.ui.home.CloudModelEntry(
+                                    id = cm.id, title = cm.displayName,
+                                    description = cm.description,
+                                    speedLabel = cm.provider.displayName,
+                                    hasKey = key.isNotBlank(),
+                                    maskedKey = if (key.length > 4) "••••" + key.takeLast(4) else ""
+                                )
+                            },
+                            onSetCloudKeyExternal = { id, key ->
+                                CloudModels.byId(id)?.provider?.let { vm.setProviderKey(it, key) }
+                            },
                             onCancelDownloadExternal = { vm.cancelDownload() },
                             onSelectModelExternal = { id ->
                                 if (id.startsWith("local:")) {
