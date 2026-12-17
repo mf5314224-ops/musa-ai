@@ -62,19 +62,19 @@ class MusaSettingsInteractiveUiTest {
 
         // 1) النماذج المحمّلة: تحميل ثم تفعيل
         composeRule.onNodeWithTag("musa-settings-row-downloadable-models").performClick()
-        composeRule.onNodeWithTag("musa-download-model-btn-offline_balanced").performClick()
+        composeRule.onNodeWithTag("musa-download-model-btn-qwen3.5-9b").performClick()
         assertEquals(
             ModelDownloadStatus.DOWNLOADED,
-            viewModel.homeUiState.value.downloadableModels.first { it.id == "offline_balanced" }.status
+            viewModel.homeUiState.value.downloadableModels.first { it.id == "qwen3.5-9b" }.status
         )
-        composeRule.onNodeWithTag("musa-use-model-btn-offline_balanced").performClick()
-        assertEquals("offline_balanced", settingsStore.load().activeLocalModelId)
+        composeRule.onNodeWithTag("musa-use-model-btn-qwen3.5-9b").performClick()
+        assertEquals("qwen3.5-9b", settingsStore.load().activeLocalModelId)
         composeRule.onNodeWithTag("musa-settings-back-btn").performClick()
 
         // 2) النماذج السحابية
         composeRule.onNodeWithTag("musa-settings-row-cloud-models").performClick()
-        composeRule.onNodeWithTag("musa-cloud-model-cloud_smart").performClick()
-        assertEquals("cloud_smart", settingsStore.load().selectedCloudModelId)
+        composeRule.onNodeWithTag("musa-cloud-model-gemini-2.5-flash").performClick()
+        assertEquals("gemini-2.5-flash", settingsStore.load().selectedCloudModelId)
         composeRule.onNodeWithTag("musa-settings-back-btn").performClick()
 
         // 3) التحكم بالهاتف ومستوى التحكم

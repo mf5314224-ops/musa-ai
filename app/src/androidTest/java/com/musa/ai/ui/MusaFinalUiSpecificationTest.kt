@@ -266,10 +266,10 @@ class MusaFinalUiSpecificationTest {
         composeRule.onNodeWithTag("musa-settings-row-account").assertIsDisplayed()
         composeRule.onNodeWithTag("musa-settings-row-downloadable-models").performClick()
         composeRule.onNodeWithTag("musa-downloadable-models-list").assertIsDisplayed()
-        composeRule.onNodeWithTag("musa-download-model-btn-offline_balanced").performClick()
+        composeRule.onNodeWithTag("musa-download-model-btn-qwen3.5-9b").performClick()
         assertEquals(
             ModelDownloadStatus.DOWNLOADED,
-            state.downloadableModels.first { it.id == "offline_balanced" }.status
+            state.downloadableModels.first { it.id == "qwen3.5-9b" }.status
         )
         composeRule.onNodeWithTag("musa-settings-back-btn").performClick()
 
