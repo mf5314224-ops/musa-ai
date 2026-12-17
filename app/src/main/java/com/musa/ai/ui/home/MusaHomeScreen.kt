@@ -201,6 +201,7 @@ fun MusaHomeScreen(
     }
     var drawerSearchQuery by rememberSaveable { mutableStateOf("") }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
+    var showAttachMenu by rememberSaveable { mutableStateOf(false) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -267,7 +268,8 @@ fun MusaHomeScreen(
                         showQuickNewChat = uiState.messages.isNotEmpty(),
                         onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                         onNewChat = onNewChat,
-                        onOpenSubscription = onOpenSubscription,
+                        selectedModelTitle = uiState.selectedModel.title,
+                        onOpenModelPicker = { showModelPicker = true },
                         onToggleAgentMode = onToggleAgentMode
                     )
 
@@ -466,7 +468,7 @@ fun MusaHomeScreen(
                             },
                             enabled = !uiState.isThinking,
                             isAgentModeEnabled = uiState.isAgentModeEnabled,
-                            onOpenModelPicker = { showModelPicker = true },
+                            onOpenModelPicker = { showAttachMenu = true },
                             onMicClick = onMicClick,
                             onVoiceModeClick = onVoiceModeClick,
                             onSend = {
@@ -486,12 +488,39 @@ fun MusaHomeScreen(
                         models = uiState.availableModels,
                         selectedModelId = uiState.selectedModelId,
                         onSelect = { modelId ->
-                            onSelectModel(modelId)
+                            val opt = uiState.availableModels.firstOrNull { it.id == modelId }
                             showModelPicker = false
+                            if (opt != null && opt.id.startsWith("local:") && !opt.isDownloaded) {
+                                onOpenSettings()
+                            } else {
+                                onSelectModel(modelId)
+                            }
                         },
                         onAttachImageClick = onAttachImageClick,
                         onAttachFileClick = onAttachFileClick,
                         onDismiss = { showModelPicker = false }
+                    )
+                }
+                if (showAttachMenu) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showAttachMenu = false },
+                        title = { Text("إرفاق") },
+                        text = {
+                            Column {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    showAttachMenu = false; onAttachImageClick?.invoke()
+                                }) { Text("إرفاق صورة") }
+                                androidx.compose.material3.TextButton(onClick = {
+                                    showAttachMenu = false; onAttachFileClick?.invoke()
+                                }) { Text("إرفاق ملف") }
+                            }
+                        },
+                        confirmButton = {},
+                        dismissButton = {
+                            androidx.compose.material3.TextButton(onClick = { showAttachMenu = false }) {
+                                Text("إلغاء")
+                            }
+                        }
                     )
                 }
             }
@@ -506,7 +535,8 @@ private fun CleanTopBar(
     showQuickNewChat: Boolean,
     onOpenDrawer: () -> Unit,
     onNewChat: () -> Unit,
-    onOpenSubscription: () -> Unit,
+    selectedModelTitle: String,
+    onOpenModelPicker: () -> Unit,
     onToggleAgentMode: () -> Unit
 ) {
     Box(
@@ -567,8 +597,8 @@ private fun CleanTopBar(
             modifier = Modifier
                 .align(Alignment.Center)
                 .clip(RoundedCornerShape(999.dp))
-                .clickable(onClick = onOpenSubscription)
-                .testTag("musa-subscription-btn"),
+                .clickable(onClick = onOpenModelPicker)
+                .testTag("musa-top-model-btn"),
             shape = RoundedCornerShape(999.dp),
             color = colors.accentSoft,
             border = BorderStroke(0.75.dp, colors.accent.copy(alpha = 0.35f))
@@ -583,7 +613,7 @@ private fun CleanTopBar(
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
-                    text = SUBSCRIPTION_PILL_LABEL,
+                    text = selectedModelTitle,
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.textPrimary
                 )
@@ -1537,7 +1567,7 @@ private fun ModelPickerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable(enabled = !model.id.startsWith("local:") || model.isDownloaded) { onSelect(model.id) }
+                                .clickable { onSelect(model.id) }
                                 .testTag("musa-model-option-${model.id}"),
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) colors.accentSoft else colors.surfaceElevated,
