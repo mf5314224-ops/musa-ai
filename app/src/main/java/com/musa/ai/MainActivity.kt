@@ -412,6 +412,14 @@ fun MusaApp() {
                             externalDownloadableModels = realDownloadableModels,
                             externalModelOptions = realModelOptions,
                             onCancelDownloadExternal = { vm.cancelDownload() },
+                            onSelectModelExternal = { id ->
+                                if (id.startsWith("local:")) {
+                                    ModelCatalog.ALL.firstOrNull { it.id == id.removePrefix("local:") }
+                                        ?.let { vm.selectModel(it) }
+                                } else if (id.startsWith("cloud:")) {
+                                    vm.selectCloudModel(id.removePrefix("cloud:"))
+                                }
+                            },
                             onSendExternal = sendReal,
                             onNewChatExternal = { vm.newChat() },
                             onClearHistoryExternal = {

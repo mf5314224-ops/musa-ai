@@ -935,7 +935,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectModel(model: ModelInfo) {
-        prefs.edit().putString("selected_model", model.id).apply()
+        // اختيار نموذج محلي يعني العمل على الجهاز دون إنترنت.
+        prefs.edit().putString("selected_model", model.id)
+            .putBoolean("cloud_enabled", false).apply()
         // C-038 — repository.unload() is suspend + mutex-guarded
         // now: it waits for a running generation instead of
         // racing native prefill, so it runs in a launched job
@@ -945,6 +947,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update {
             it.copy(
                 selectedModel = model,
+                cloudEnabled = false,
                 engineState = EngineState.NOT_LOADED,
                 engineError = null
             )
