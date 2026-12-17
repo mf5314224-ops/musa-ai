@@ -326,11 +326,12 @@ fun MusaSettingsScreen(
                     }
                 }
 
-                // شريط البحث في الإعدادات أسفل الشاشة مثل ChatGPT
-                BottomSettingsSearchBar(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it }
-                )
+                if (activeSection == SettingsSection.OVERVIEW) {
+                    BottomSettingsSearchBar(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it }
+                    )
+                }
             }
         }
     }
@@ -388,22 +389,6 @@ private fun SettingsTopBar(
             )
         }
 
-        Surface(
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(onClick = onNewChat)
-                .semantics { contentDescription = SimpleArabicCopy.NEW_CHAT_LABEL }
-                .testTag("musa-settings-new-chat-btn"),
-            shape = RoundedCornerShape(999.dp),
-            color = MusaPalette.Accent
-        ) {
-            Text(
-                text = SimpleArabicCopy.NEW_CHAT_LABEL,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-            )
-        }
     }
 }
 
