@@ -1302,8 +1302,6 @@ private fun MusaNavigationDrawerContent(
             }
         }
     }
-}
-
     renameTarget?.let { target ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { renameTarget = null },
