@@ -40,35 +40,35 @@ class MusaSettingsWiringUnitTest {
     @Test
     fun downloadableModelsDownloadActivateDeleteAndRespectLowStorage() = runTest {
         val store = InMemorySettingsStore()
-        val manager = InMemoryLocalModelManager(initialInstalledIds = setOf("offline_light"))
+        val manager = InMemoryLocalModelManager(initialInstalledIds = setOf("qwen3.5-4b"))
         val vm = createEnv(settingsStore = store, modelManager = manager)
 
         // منع التحميل عند نقص المساحة
         manager.simulateLowStorage = true
-        vm.settings.downloadModel("offline_balanced")
+        vm.settings.downloadModel("qwen3.5-9b")
         assertEquals(
             ModelDownloadStatus.NOT_DOWNLOADED,
-            vm.homeUiState.value.downloadableModels.first { it.id == "offline_balanced" }.status
+            vm.homeUiState.value.downloadableModels.first { it.id == "qwen3.5-9b" }.status
         )
 
         // تحميل فعلي وتفعيل وحفظ ثم حذف
         manager.simulateLowStorage = false
-        vm.settings.downloadModel("offline_balanced")
+        vm.settings.downloadModel("qwen3.5-9b")
         assertEquals(
             ModelDownloadStatus.DOWNLOADED,
-            vm.homeUiState.value.downloadableModels.first { it.id == "offline_balanced" }.status
+            vm.homeUiState.value.downloadableModels.first { it.id == "qwen3.5-9b" }.status
         )
 
-        vm.settings.activateDownloadedModel("offline_balanced")
-        assertTrue(vm.homeUiState.value.downloadableModels.first { it.id == "offline_balanced" }.isActive)
-        assertEquals("offline_balanced", store.load().activeLocalModelId)
+        vm.settings.activateDownloadedModel("qwen3.5-9b")
+        assertTrue(vm.homeUiState.value.downloadableModels.first { it.id == "qwen3.5-9b" }.isActive)
+        assertEquals("qwen3.5-9b", store.load().activeLocalModelId)
 
-        vm.settings.deleteDownloadedModel("offline_balanced")
+        vm.settings.deleteDownloadedModel("qwen3.5-9b")
         assertEquals(
             ModelDownloadStatus.NOT_DOWNLOADED,
-            vm.homeUiState.value.downloadableModels.first { it.id == "offline_balanced" }.status
+            vm.homeUiState.value.downloadableModels.first { it.id == "qwen3.5-9b" }.status
         )
-        assertTrue(vm.homeUiState.value.downloadableModels.first { it.id == "offline_light" }.isActive)
+        assertTrue(vm.homeUiState.value.downloadableModels.first { it.id == "qwen3.5-4b" }.isActive)
     }
 
     @Test
@@ -76,7 +76,7 @@ class MusaSettingsWiringUnitTest {
         val store = InMemorySettingsStore()
         val vm1 = createEnv(settingsStore = store)
 
-        vm1.settings.selectCloudModel("cloud_deep")
+        vm1.settings.selectCloudModel("gemini-2.5-flash")
         vm1.settings.selectAppearanceMode(AppAppearanceMode.LIGHT)
         vm1.settings.setConnectionState("conn_calendar", true)
         vm1.settings.setExtensionEnabled("ext_translation", true)
@@ -88,7 +88,7 @@ class MusaSettingsWiringUnitTest {
         val vm2 = createEnv(settingsStore = store)
         val restored = vm2.homeUiState.value
 
-        assertEquals("cloud_deep", restored.selectedCloudModelId)
+        assertEquals("gemini-2.5-flash", restored.selectedCloudModelId)
         assertEquals(AppAppearanceMode.LIGHT, restored.appearanceMode)
         assertTrue(restored.connections.first { it.id == "conn_calendar" }.isConnected)
         assertTrue(restored.extensions.first { it.id == "ext_translation" }.isEnabled)
