@@ -307,8 +307,19 @@ fun MusaApp() {
                         text + "\n\n" + sections.joinToString("\n\n")
                     }
                     homeViewModel.clearAttachments()
-                    vm.setInput(composed)
-                    vm.send()
+                    val sel = state.selectedModelId
+                    if (sel.startsWith("local:") && sel.removePrefix("local:") !in vm.ui.value.downloadedIds && !vm.ui.value.cloudEnabled) {
+                        homeViewModel.setStatusNotice(
+                            "النموذج المحلي غير محمّل. حمّله من الإعدادات ← النماذج المحمّلة، أو اختر نموذجًا سحابيًا مجانيًا."
+                        )
+                    } else {
+                        runCatching {
+                            vm.setInput(composed)
+                            vm.send()
+                        }.onFailure {
+                            homeViewModel.setStatusNotice("تعذّر إرسال الرسالة. حاول مرة أخرى.")
+                        }
+                    }
                 }
             }
         }
@@ -340,15 +351,40 @@ fun MusaApp() {
         addAll(homeStateForHistory.historyEntries)
     }
     val realDownloadableModels = ModelCatalog.ALL.map { m ->
+        val resumed = ui.resumedBytes[m.id] ?: 0L
+        val dl = ui.downloadState as? DownloadState.Downloading
         DownloadableModelEntry(
-            m.id, m.displayName, "نموذج يعمل على هاتفك", "",
+            m.id, m.displayName, "نموذج يعمل على هاتفك", m.sizeLabel,
             if (m.id in ui.downloadedIds) {
                 ModelDownloadStatus.DOWNLOADED
             } else if (m.id == ui.downloadingModelId) {
                 ModelDownloadStatus.DOWNLOADING
+            } else if (resumed > 0L) {
+                ModelDownloadStatus.PAUSED
             } else {
                 ModelDownloadStatus.NOT_DOWNLOADED
-            }
+            },
+            downloadProgressPercent = when {
+                m.id == ui.downloadingModelId && dl != null && dl.totalBytes > 0 ->
+                    ((dl.downloadedBytes * 100) / dl.totalBytes).toInt().coerceIn(0, 100)
+                resumed > 0L && m.sizeBytes > 0 ->
+                    ((resumed * 100) / m.sizeBytes).toInt().coerceIn(0, 100)
+                else -> 0
+            },
+            isActive = m.id in ui.downloadedIds,
+            resumedBytes = resumed
+        )
+    }
+    val realModelOptions = ModelCatalog.ALL.map { m ->
+        com.musa.ai.ui.home.ModelOption(
+            id = "local:" + m.id, title = m.displayName,
+            description = "محلي على الهاتف • " + m.sizeLabel,
+            isDownloaded = m.id in ui.downloadedIds
+        )
+    } + CloudModels.TEXT_CHAT_MODELS.map {
+        com.musa.ai.ui.home.ModelOption(
+            id = "cloud:" + it.id, title = it.displayName,
+            description = "سحابي مجاني • " + it.provider.displayName
         )
     }
 
@@ -373,6 +409,8 @@ fun MusaApp() {
                             externalPendingApproval = pendingApproval,
                             externalHistoryEntries = realHistory,
                             externalDownloadableModels = realDownloadableModels,
+                            externalModelOptions = realModelOptions,
+                            onCancelDownloadExternal = { vm.cancelDownload() },
                             onSendExternal = sendReal,
                             onNewChatExternal = { vm.newChat() },
                             onClearHistoryExternal = {
