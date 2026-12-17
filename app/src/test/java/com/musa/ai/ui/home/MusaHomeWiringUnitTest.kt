@@ -65,8 +65,8 @@ class MusaHomeWiringUnitTest {
     fun sendingChatPersistsConversationHistoryAndSwitchesModel() = runTest {
         val (vm, store, _) = createVm()
 
-        vm.selectModel("deep")
-        assertEquals("deep", vm.homeUiState.value.selectedModelId)
+        vm.selectModel("local:qwen3.5-4b")
+        assertEquals("local:qwen3.5-4b", vm.homeUiState.value.selectedModelId)
         assertEquals("deep", store.loadPreferences().selectedModelId)
 
         vm.sendMessage("رتب لي يومي")
