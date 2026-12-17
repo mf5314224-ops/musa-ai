@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -1180,6 +1181,47 @@ private fun PhoneControlSectionList(
                     onCheckedChange = onTogglePhoneControl,
                     tag = "musa-phone-control-toggle"
                 )
+            }
+        }
+
+
+        item(key = "phone_control_permissions") {
+            val context = LocalContext.current
+            fun openSettings(action: String) {
+                runCatching {
+                    val intent = android.content.Intent(action).apply {
+                        if (action == android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS) {
+                            putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        } else {
+                            data = android.net.Uri.parse("package:" + context.packageName)
+                        }
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }
+            }
+            val rows = listOf(
+                Triple("النافذة العائمة", "السماح لموسى بالظهور فوق التطبيقات الأخرى.", android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
+                Triple("الإشعارات", "السماح لموسى بإرسال الإشعارات والتنبيهات.", android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS),
+                Triple("الميكروفون", "السماح لموسى باستخدام الميكروفون للمحادثة الصوتية.", android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS),
+                Triple("البطارية", "السماح لموسى بالعمل في الخلفية دون توقف.", android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                rows.forEach { (title, subtitle, action) ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .clickable { openSettings(action) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MusaPalette.GlassSurface,
+                        border = BorderStroke(0.5.dp, MusaPalette.GlassBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleSmall, color = MusaPalette.TextPrimary)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MusaPalette.TextSecondary)
+                        }
+                    }
+                }
             }
         }
 
