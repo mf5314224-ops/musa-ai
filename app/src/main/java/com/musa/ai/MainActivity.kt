@@ -288,7 +288,7 @@ fun MusaApp() {
                             )
                         }
                     }
-                    val persona = "[أنت موسى، وكيل ذكاء اصطناعي شخصي لمحمود. جاوب واسأل واستفسر قبل التنفيذ لو الطلب ناقص أو مش واضح، وخطط قبل أي خطوة. لو الطلب تنفيذ على التليفون ومش قادر تنفذه من هنا، قل خطتك باختصار واسأل محمود لو عاوزك تنفذها. اتكلم عربي مصري بسيط ومختصر.]\n\n"
+                    val persona = if (vm.ui.value.cloudEnabled) "[أنت موسى، وكيل ذكاء اصطناعي شخصي لمحمود. جاوب واسأل واستفسر قبل التنفيذ لو الطلب ناقص أو مش واضح، وخطط قبل أي خطوة. اتكلم عربي مصري بسيط ومختصر.]\n\n" else ""
                     val attachments = homeViewModel.extrasState.value.pendingAttachments
                     val composed = if (attachments.isEmpty()) {
                         persona + text

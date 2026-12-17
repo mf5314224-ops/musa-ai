@@ -641,11 +641,7 @@ class LlmEngine(private val context: Context) {
             // ThinkingChannelBudget (C-026): same value as before
             // (Correction E), budget 0 when thinking is off.
             thinkingConfig = ThinkingChannelBudget.thinkingConfig(enabled = thinking),
-            maxOutputToken = if (model.id == ModelCatalog.QWEN_17B.id) {
-                generationConfig.maxOutputToken
-            } else {
-                1024
-            }
+            maxOutputToken = 512
         )
         return eng.createConversation(config).also {
             conversation = it
