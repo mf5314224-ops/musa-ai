@@ -440,8 +440,15 @@ fun MusaApp() {
                             onCancelDownloadExternal = { vm.cancelDownload() },
                             onSelectModelExternal = { id ->
                                 if (id.startsWith("local:")) {
-                                    ModelCatalog.ALL.firstOrNull { it.id == id.removePrefix("local:") }
-                                        ?.let { vm.selectModel(it) }
+                                    val localId = id.removePrefix("local:")
+                                    if (localId !in ui.downloadedIds) {
+                                        homeViewModel.openSettingsSection(
+                                            com.musa.ai.ui.home.SettingsSection.DOWNLOADABLE_MODELS
+                                        )
+                                    } else {
+                                        ModelCatalog.ALL.firstOrNull { it.id == localId }
+                                            ?.let { vm.selectModel(it) }
+                                    }
                                 } else if (id.startsWith("cloud:")) {
                                     val cm = CloudModels.byId(id.removePrefix("cloud:"))
                                     val key = when (cm?.provider) {
@@ -450,8 +457,8 @@ fun MusaApp() {
                                         else -> ui.geminiKey
                                     }
                                     if (key.isBlank()) {
-                                        homeViewModel.setStatusNotice(
-                                            "النموذج ده محتاج مفتاح. ضيف المفتاح من الإعدادات ← النماذج السحابية ← أيقونة المفتاح 🔑"
+                                        homeViewModel.openSettingsSection(
+                                            com.musa.ai.ui.home.SettingsSection.CLOUD_MODELS
                                         )
                                     } else {
                                         vm.selectCloudModel(id.removePrefix("cloud:"))
