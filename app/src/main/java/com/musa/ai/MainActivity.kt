@@ -241,7 +241,8 @@ fun MusaApp() {
             localModelManager = InMemoryLocalModelManager(emptySet()),
             capabilityChecker = AndroidDeviceCapabilityChecker(appContext),
             councilRepository = DeviceAgentCouncilRepository(appContext),
-            voiceController = AndroidVoiceInteractionController(appContext)
+            voiceController = AndroidVoiceInteractionController(appContext),
+            appContext = appContext
         )
     }
     DisposableEffect(homeViewModel) {
