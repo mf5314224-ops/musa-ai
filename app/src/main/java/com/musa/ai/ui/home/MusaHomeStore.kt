@@ -125,8 +125,27 @@ interface RealAgentActionBridge {
     fun typeIntoFirstEditable(text: String): Boolean
 }
 
-class AccessibilityRealAgentActionBridge : RealAgentActionBridge {
+class AccessibilityRealAgentActionBridge(
+    private val appContext: Context? = null
+) : RealAgentActionBridge {
     override fun openApp(packageName: String): Boolean {
+        val ctx = appContext
+        if (ctx != null) {
+            val pm = ctx.packageManager
+            val primary = pm.getLaunchIntentForPackage(packageName)
+            val fallback = if (primary == null) {
+                android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
+                    addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                    setPackage(packageName)
+                }.takeIf { pm.resolveActivity(it, 0) != null }
+            } else null
+            val intent = (primary ?: fallback)?.apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent != null) {
+                return runCatching { ctx.startActivity(intent); true }.getOrDefault(false)
+            }
+        }
         val service = MusaAccessibilityService.connectedInstance ?: return false
         return service.openApp(packageName)
     }
@@ -168,6 +187,19 @@ class GuardedAgentTaskExecutor(
     private val actionBridge: RealAgentActionBridge = AccessibilityRealAgentActionBridge()
 ) : AgentTaskExecutor {
 
+private fun isOpenAppOnlyCommand(commandText: String, targetPackage: String): Boolean {
+    val lower = commandText.trim().lowercase()
+    val hasOpenVerb = lower.contains("افتح") || lower.contains("شغّل") ||
+        lower.contains("شغل") || lower.startsWith("open ")
+    val hasRisky = listOf(
+        "ابعت", "أرسل", "ارسل", "إرسال", "send", "اكتب", "أدخل", "type", "write",
+        "شراء", "تحويل", "دفع", "pay", "حذف", "مسح", "delete", "remove",
+        "كلمة المرور", "رمز التحقق", "password", "otp"
+    ).any { lower.contains(it) }
+    val hasPackage = targetPackage.startsWith("com.") || targetPackage.startsWith("org.")
+    return hasOpenVerb && hasPackage && !hasRisky
+}
+
 private fun isDangerousCommand(commandText: String, riskTier: ActionRiskTier): Boolean {
     val lower = commandText.lowercase()
     val dangerousKeywords = listOf(
@@ -186,7 +218,8 @@ fun executeGuardedStep(
     actionBridge: RealAgentActionBridge,
     alreadyApproved: Boolean
 ): AgentStepExecutionResult {
-    if (!MusaAccessibilityService.isServiceConnected()) {
+    val openOnly = isOpenAppOnlyCommand(request.summaryAr, request.targetAppOrResource.trim())
+    if (!openOnly && !MusaAccessibilityService.isServiceConnected()) {
         return AgentStepExecutionResult.Failed(
             "خدمة إمكانية الوصول غير مفعّلة حاليًا، لذلك لم يتم تنفيذ أي خطوة على الهاتف."
         )
@@ -198,7 +231,7 @@ fun executeGuardedStep(
             "ممنوع تنفيذ كلمات المرور أو أكواد التحقق تلقائيًا. أدخلها بنفسك."
         )
     }
-    val isDangerous = isDangerousCommand(request.summaryAr, request.riskTier)
+    val isDangerous = !openOnly && isDangerousCommand(request.summaryAr, request.riskTier)
     if (isDangerous && !alreadyApproved) {
         return AgentStepExecutionResult.AwaitingApproval(request)
     }
@@ -253,6 +286,8 @@ fun executeGuardedStep(
         val riskTier = when {
             normalized.contains("حذف") || normalized.contains("مسح") || normalized.contains("إلغاء تثبيت") ->
                 ActionRiskTier.DESTRUCTIVE
+            isOpenAppOnlyCommand(commandText, detectedTarget) ->
+                ActionRiskTier.MUTATING
             detectedTarget in setOf("com.whatsapp", "org.telegram.messenger", "com.android.mms", "com.android.dialer") ->
                 ActionRiskTier.EXTERNAL_COMM
             normalized.contains("تفقّد") || normalized.contains("اقرأ") || normalized.contains("لخّص") ->
@@ -267,14 +302,15 @@ fun executeGuardedStep(
             )
         }
 
-        val mustAskApproval = isDangerousCommand(commandText, riskTier) || when (controlLevel) {
+        val mustAskApproval = !isOpenAppOnlyCommand(commandText, detectedTarget) &&
+            (isDangerousCommand(commandText, riskTier) || when (controlLevel) {
             PhoneControlLevel.ASK_EVERY_STEP -> riskTier != ActionRiskTier.READ_ONLY
             PhoneControlLevel.ASK_IMPORTANT_ONLY ->
                 riskTier == ActionRiskTier.EXTERNAL_COMM ||
                     riskTier == ActionRiskTier.DESTRUCTIVE ||
                     detectedTarget == "com.android.settings"
             PhoneControlLevel.OBSERVE_ONLY -> false
-        }
+        })
 
         if (!mustAskApproval) {
             val directRequest = PendingApprovalRequest(

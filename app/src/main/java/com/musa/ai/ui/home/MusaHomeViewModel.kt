@@ -59,7 +59,9 @@ class MusaHomeViewModel(
     private val capabilityChecker: DeviceCapabilityChecker = FakeDeviceCapabilityChecker(),
     private val councilRepository: AgentCouncilRepository = InMemoryAgentCouncilRepository(emptyList()),
     private val chatBackend: ChatInferenceBackend = LocalFirstChatBackend(),
-    private val agentExecutor: AgentTaskExecutor = GuardedAgentTaskExecutor(),
+    appContext: android.content.Context? = null,
+    private val agentExecutor: AgentTaskExecutor =
+        GuardedAgentTaskExecutor(actionBridge = AccessibilityRealAgentActionBridge(appContext)),
     private val voiceController: VoiceInteractionController? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 ) {
