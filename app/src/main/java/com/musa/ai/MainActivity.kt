@@ -269,11 +269,14 @@ fun MusaApp() {
                 val state = homeViewModel.homeUiState.value
                 val deviceToolEnabled = state.toolOptions
                     .firstOrNull { it.id == "device_actions" }?.isEnabled ?: true
-                if (state.isAgentModeEnabled && (!state.isPhoneControlEnabled || !deviceToolEnabled)) {
-                    homeViewModel.setStatusNotice(
-                        "التحكم بالهاتف متوقف حاليًا. فعّله من الإعدادات ثم أعد المحاولة."
-                    )
-                } else if (state.isAgentModeEnabled) {
+                val actionWords = listOf(
+                    "افتح", "شغل", "شغّل", "ابحث", "دور", "اكتب", "ابعت", "ارسل", "أرسل",
+                    "اتصل", "شوف", "اعرض", "صور", "صوّر", "احذف", "امسح", "ثبت", "حمّل", "حمل",
+                    "شغل لي", "افتح لي", "ابحث لي", "روح", "ادخل", "اضغط", "دوس", "مرر", "اسحب"
+                )
+                val looksLikePhoneTask = actionWords.any { text.startsWith(it) || text.contains(" " + it + " ") }
+                if (looksLikePhoneTask && state.isPhoneControlEnabled && deviceToolEnabled) {
+                    if (!state.isAgentModeEnabled) homeViewModel.toggleAgentMode()
                     homeViewModel.sendMessage(text)
                 } else {
                     if (state.isMemoryEnabled) {
@@ -285,9 +288,10 @@ fun MusaApp() {
                             )
                         }
                     }
+                    val persona = "[أنت موسى، وكيل ذكاء اصطناعي شخصي لمحمود. جاوب واسأل واستفسر قبل التنفيذ لو الطلب ناقص أو مش واضح، وخطط قبل أي خطوة. لو الطلب تنفيذ على التليفون ومش قادر تنفذه من هنا، قل خطتك باختصار واسأل محمود لو عاوزك تنفذها. اتكلم عربي مصري بسيط ومختصر.]\n\n"
                     val attachments = homeViewModel.extrasState.value.pendingAttachments
                     val composed = if (attachments.isEmpty()) {
-                        text
+                        persona + text
                     } else {
                         val sections = attachments.map { att ->
                             if (att.isImage) {
@@ -305,7 +309,7 @@ fun MusaApp() {
                                 }
                             }
                         }
-                        text + "\n\n" + sections.joinToString("\n\n")
+                        persona + text + "\n\n" + sections.joinToString("\n\n")
                     }
                     homeViewModel.clearAttachments()
                     val sel = state.selectedModelId
