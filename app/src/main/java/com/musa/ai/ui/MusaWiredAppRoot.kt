@@ -51,6 +51,8 @@ fun MusaWiredAppRoot(
     externalHistoryEntries: List<ChatHistoryEntry>? = null,
     externalDownloadableModels: List<DownloadableModelEntry>? = null,
     externalModelOptions: List<com.musa.ai.ui.home.ModelOption>? = null,
+    externalCloudModels: List<com.musa.ai.ui.home.CloudModelEntry>? = null,
+    onSetCloudKeyExternal: ((String, String) -> Unit)? = null,
     onSendExternal: ((String) -> Unit)? = null,
     onNewChatExternal: (() -> Unit)? = null,
     onClearHistoryExternal: (() -> Unit)? = null,
@@ -75,7 +77,8 @@ fun MusaWiredAppRoot(
         pendingApproval = externalPendingApproval ?: rawUiState.pendingApproval,
         historyEntries = externalHistoryEntries ?: rawUiState.historyEntries,
         downloadableModels = externalDownloadableModels ?: rawUiState.downloadableModels,
-        availableModels = externalModelOptions ?: rawUiState.availableModels
+        availableModels = externalModelOptions ?: rawUiState.availableModels,
+        cloudModels = externalCloudModels ?: rawUiState.cloudModels
     )
 
     var destination by rememberSaveable { mutableStateOf(MusaDestination.CHAT) }
@@ -291,6 +294,7 @@ fun MusaWiredAppRoot(
                 if (handler != null) handler(modelId) else viewModel.settings.deleteDownloadedModel(modelId)
             },
             onSelectCloudModel = { viewModel.settings.selectCloudModel(it) },
+            onSetCloudKey = { id, key -> onSetCloudKeyExternal?.invoke(id, key) },
             onTogglePhoneControl = { viewModel.settings.setPhoneControlEnabled(it) },
             onSelectPhoneControlLevel = { viewModel.settings.selectPhoneControlLevel(it) },
             onToggleMemory = { viewModel.settings.setMemoryEnabled(it) },
