@@ -4,6 +4,7 @@
 
     <!-- Needed to download model files (.litertlm) on first run. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
@@ -32,6 +33,16 @@
         <package android:name="com.android.dialer" />
         <package android:name="com.google.android.dialer" />
         <package android:name="com.android.settings" />
+        <package android:name="com.android.chrome" />
+        <package android:name="com.android.camera" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.android.documentsui" />
+        <package android:name="com.google.android.gm" />
+        <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.google.android.apps.photos" />
+        <package android:name="com.google.android.contacts" />
+        <package android:name="com.google.android.deskclock" />
+        <package android:name="com.google.android.calculator" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
