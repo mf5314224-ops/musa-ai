@@ -50,10 +50,12 @@ fun MusaWiredAppRoot(
     externalPendingApproval: PendingApprovalRequest? = null,
     externalHistoryEntries: List<ChatHistoryEntry>? = null,
     externalDownloadableModels: List<DownloadableModelEntry>? = null,
+    externalModelOptions: List<com.musa.ai.ui.home.ModelOption>? = null,
     onSendExternal: ((String) -> Unit)? = null,
     onNewChatExternal: (() -> Unit)? = null,
     onClearHistoryExternal: (() -> Unit)? = null,
     onDownloadModelExternal: ((String) -> Unit)? = null,
+    onCancelDownloadExternal: (() -> Unit)? = null,
     onActivateModelExternal: ((String) -> Unit)? = null,
     onDeleteModelExternal: ((String) -> Unit)? = null,
     onSelectAppearanceExternal: ((AppAppearanceMode) -> Unit)? = null,
@@ -71,7 +73,8 @@ fun MusaWiredAppRoot(
         isThinking = externalIsThinking ?: rawUiState.isThinking,
         pendingApproval = externalPendingApproval ?: rawUiState.pendingApproval,
         historyEntries = externalHistoryEntries ?: rawUiState.historyEntries,
-        downloadableModels = externalDownloadableModels ?: rawUiState.downloadableModels
+        downloadableModels = externalDownloadableModels ?: rawUiState.downloadableModels,
+        availableModels = externalModelOptions ?: rawUiState.availableModels
     )
 
     var destination by rememberSaveable { mutableStateOf(MusaDestination.CHAT) }
@@ -176,6 +179,8 @@ fun MusaWiredAppRoot(
                 onSelectDrawerItem = { viewModel.onDrawerItemSelected(it) },
                 onSelectHistory = { historyId -> viewModel.openConversation(historyId) },
                 onRenameConversation = { id, title -> viewModel.renameConversation(id, title) },
+                onDeleteConversation = { id -> viewModel.deleteConversation(id) },
+                onTogglePinConversation = { id -> viewModel.togglePinConversation(id) },
                 onOpenSettings = {
                     settingsSection = SettingsSection.OVERVIEW
                     destination = MusaDestination.SETTINGS
@@ -275,6 +280,7 @@ fun MusaWiredAppRoot(
                 val handler = onDownloadModelExternal
                 if (handler != null) handler(modelId) else viewModel.settings.downloadModel(modelId)
             },
+            onCancelDownloadModel = { onCancelDownloadExternal?.invoke() },
             onActivateDownloadedModel = { modelId ->
                 val handler = onActivateModelExternal
                 if (handler != null) handler(modelId) else viewModel.settings.activateDownloadedModel(modelId)
