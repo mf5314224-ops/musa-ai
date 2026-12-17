@@ -50,7 +50,7 @@ data class StoredConversation(
 )
 
 data class MusaUserPreferencesSnapshot(
-    val selectedModelId: String = DefaultModelOptions.first().id,
+    val selectedModelId: String = "local:qwen3.5-4b",
     val selectedCloudModelId: String = DefaultCloudModels.first().id,
     val profileDisplayName: String = "محمود",
     val customInstructions: String = "",
@@ -280,6 +280,16 @@ fun executeGuardedStep(
             normalized.contains("رسالة") || normalized.contains("ابعت") || normalized.contains("أرسل") -> "com.android.mms"
             normalized.contains("إعدادات") || normalized.contains("واي فاي") || normalized.contains("السطوع") -> "com.android.settings"
             normalized.contains("اتصال") || normalized.contains("هاتف") -> "com.android.dialer"
+            normalized.contains("المتصفح") || normalized.contains("كروم") || normalized.contains("chrome") -> "com.android.chrome"
+            normalized.contains("الكاميرا") || normalized.contains("camera") -> "com.android.camera"
+            normalized.contains("يوتيوب") || normalized.contains("youtube") -> "com.google.android.youtube"
+            normalized.contains("الملفات") || normalized.contains("files") -> "com.android.documentsui"
+            normalized.contains("البريد") || normalized.contains("gmail") || normalized.contains("جيميل") -> "com.google.android.gm"
+            normalized.contains("الخرائط") || normalized.contains("maps") -> "com.google.android.apps.maps"
+            normalized.contains("الصور") || normalized.contains("المعرض") || normalized.contains("photos") -> "com.google.android.apps.photos"
+            normalized.contains("جهات الاتصال") || normalized.contains("contacts") -> "com.google.android.contacts"
+            normalized.contains("الساعة") || normalized.contains("المنبه") || normalized.contains("clock") -> "com.google.android.deskclock"
+            normalized.contains("الآلة الحاسبة") || normalized.contains("الحاسبة") || normalized.contains("calculator") -> "com.google.android.calculator"
             else -> "system"
         }
 
@@ -563,8 +573,8 @@ class SharedPrefsWorkspaceStore(
     )
 
     private fun readPrefs(): MusaUserPreferencesSnapshot = MusaUserPreferencesSnapshot(
-        selectedModelId = prefs.getString("selected_model_id", DefaultModelOptions.first().id)
-            ?: DefaultModelOptions.first().id,
+        selectedModelId = prefs.getString("selected_model_id", "local:qwen3.5-4b")
+            ?: "local:qwen3.5-4b",
         selectedCloudModelId = prefs.getString("selected_cloud_model_id", DefaultCloudModels.first().id)
             ?: DefaultCloudModels.first().id,
         profileDisplayName = prefs.getString("profile_name", "محمود") ?: "محمود",

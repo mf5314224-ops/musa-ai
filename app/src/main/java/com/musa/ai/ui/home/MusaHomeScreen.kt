@@ -13,6 +13,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -1426,7 +1429,20 @@ private fun ModelPickerDialog(
                         color = colors.textSecondary
                     )
 
-                    models.forEach { model ->
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                    models.forEachIndexed { index, model ->
+                        if (index == 0 || models[index - 1].id.substringBefore(":") != model.id.substringBefore(":")) {
+                            Text(
+                                text = if (model.id.startsWith("local:")) "نماذج محلية" else "نماذج سحابية مجانية",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = colors.textPrimary
+                            )
+                        }
                         val isSelected = model.id == selectedModelId
                         Surface(
                             modifier = Modifier
@@ -1471,6 +1487,8 @@ private fun ModelPickerDialog(
                                 }
                             }
                         }
+                    }
+
                     }
 
                     if (onAttachImageClick != null || onAttachFileClick != null) {

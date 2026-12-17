@@ -1,6 +1,8 @@
 package com.musa.ai.ui.home
 
+import com.musa.ai.ModelCatalog
 import com.musa.ai.agent.PendingApprovalRequest
+import com.musa.ai.cloud.CloudModels
 
 data class SimpleChatMessage(
     val id: String,
@@ -152,7 +154,7 @@ data class MusaHomeUiState(
     val isAgentModeEnabled: Boolean = false,
     val isVoiceChatModeActive: Boolean = false,
     val availableModels: List<ModelOption> = DefaultModelOptions,
-    val selectedModelId: String = DefaultModelOptions.first().id,
+    val selectedModelId: String = "local:qwen3.5-4b",
     val downloadableModels: List<DownloadableModelEntry> = DefaultDownloadableModels,
     val cloudModels: List<CloudModelEntry> = DefaultCloudModels,
     val selectedCloudModelId: String = DefaultCloudModels.first().id,
@@ -205,23 +207,13 @@ data class MusaHomeUiState(
     }
 }
 
-val DefaultModelOptions: List<ModelOption> = listOf(
-    ModelOption(
-        id = "fast",
-        title = "سريع",
-        description = "مناسب للأسئلة اليومية والردود الفورية."
-    ),
-    ModelOption(
-        id = "balanced",
-        title = "متوازن",
-        description = "يجمع بين السرعة ودقة الإجابة للمحادثات الطويلة."
-    ),
-    ModelOption(
-        id = "deep",
-        title = "ذكي للمهام",
-        description = "الأفضل للتفكير العميق وخطوات وضع الوكيل."
-    )
-)
+val DefaultModelOptions: List<ModelOption> =
+    ModelCatalog.ALL
+        .filter { it.id in setOf("qwen3.5-9b", "gemma4-e4b", "qwen3.5-4b", "phi-4-mini", "qwen3-4b") }
+        .map { ModelOption(id = "local:" + it.id, title = it.displayName, description = "محلي على الهاتف • " + it.sizeLabel) } +
+        CloudModels.TEXT_CHAT_MODELS.map {
+            ModelOption(id = "cloud:" + it.id, title = it.displayName, description = "سحابي مجاني • " + it.provider.displayName)
+        }
 
 val DefaultDownloadableModels: List<DownloadableModelEntry> = listOf(
     DownloadableModelEntry(
