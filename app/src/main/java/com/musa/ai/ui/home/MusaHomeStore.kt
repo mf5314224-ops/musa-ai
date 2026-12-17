@@ -170,8 +170,25 @@ class AccessibilityRealAgentActionBridge(
         val apps = pm.queryIntentActivities(launcher, 0).map {
             it.activityInfo.packageName to it.loadLabel(pm).toString()
         }.distinctBy { it.first }
+        val aliases = mapOf(
+            "كروم" to "chrome", "متصفح كروم" to "chrome", "المتصفح" to "chrome",
+            "واتساب" to "whatsapp", "واتس" to "whatsapp", "يوتيوب" to "youtube",
+            "فيسبوك" to "facebook", "انستجرام" to "instagram", "انستا" to "instagram",
+            "تيليجرام" to "telegram", "تليجرام" to "telegram", "جيميل" to "gmail",
+            "الكاميرا" to "camera", "كاميرا" to "camera", "الصور" to "photos",
+            "الخرائط" to "maps", "الملفات" to "files", "الإعدادات" to "settings",
+            "الاعدادات" to "settings", "الهاتف" to "phone", "الرسائل" to "messages",
+            "جهات الاتصال" to "contacts", "الساعة" to "clock", "الحاسبة" to "calculator"
+        )
+        val searchTerms = listOf(q) + listOfNotNull(aliases[q]) +
+            q.split(" ").mapNotNull { aliases[it] } +
+            q.split(" ").filter { it.length > 2 }
+        fun matches(label: String): Boolean {
+            val n = norm(label)
+            return searchTerms.any { term -> n == term || n.contains(term) }
+        }
         val exact = apps.filter { norm(it.second) == q }
-        val partial = apps.filter { norm(it.second).contains(q) || q.contains(norm(it.second)) }
+        val partial = apps.filter { matches(it.second) }
         val candidates = when {
             exact.size == 1 -> exact
             exact.size > 1 -> exact
@@ -314,12 +331,46 @@ fun executeGuardedStep(
         val trimmedCommand = commandText.trim()
         val openMatch = Regex("^(افتح|شغّل|شغل|open)\\s+(.+)$", RegexOption.IGNORE_CASE)
             .find(trimmedCommand)
-        if (openMatch != null && !listOf("ابعت", "أرسل", "اكتب", "حذف", "دفع")
+        if (openMatch != null && !listOf("ابعت", "أرسل", "حذف", "دفع")
                 .any { trimmedCommand.lowercase().contains(it) }) {
-            val query = openMatch.groupValues[2].trim()
-            val (ok, message) = actionBridge.openAppByName(query)
+            val rest = openMatch.groupValues[2].trim()
+            // مهمة مركبة: افتح X وابحث عن Y / واكتب Y
+            val compound = Regex("^(.+?)\\s+(?:وابحث عن|وابحث|ابحث عن|واكتب|اكتب)\\s+(.+)$")
+                .find(rest)
+            if (compound != null) {
+                val appQuery = compound.groupValues[1].trim()
+                val searchText = compound.groupValues[2].trim().trim('"', '«', '»')
+                val (opened, openMessage) = actionBridge.openAppByName(appQuery)
+                if (!opened) return AgentExecutionOutcome.FailedImmediately(openMessage)
+                Thread.sleep(1800)
+                val typed = actionBridge.typeIntoFirstEditable(searchText)
+                val screen = actionBridge.readScreenTexts().take(12)
+                return if (typed) {
+                    AgentExecutionOutcome.CompletedImmediately(
+                        "$openMessage وكتبت «$searchText» في خانة البحث." +
+                            if (screen.isNotEmpty()) "\nالظاهر على الشاشة الآن:\n" +
+                                screen.joinToString("\n• ", prefix = "• ") else ""
+                    )
+                } else {
+                    AgentExecutionOutcome.FailedImmediately(
+                        "$openMessage لكن لم أجد خانة كتابة للبحث. فعّل إمكانية الوصول وجرّب تاني."
+                    )
+                }
+            }
+            val (ok, message) = actionBridge.openAppByName(rest)
             return if (ok) AgentExecutionOutcome.CompletedImmediately(message)
             else AgentExecutionOutcome.FailedImmediately(message)
+        }
+        // بحث مباشر في التطبيق الحالي
+        val searchMatch = Regex("^(?:ابحث عن|ابحث|دور على)\\s+(.+)$").find(trimmedCommand)
+        if (searchMatch != null) {
+            val searchText = searchMatch.groupValues[1].trim().trim('"', '«', '»')
+            val typed = actionBridge.typeIntoFirstEditable(searchText)
+            return if (typed) AgentExecutionOutcome.CompletedImmediately(
+                "كتبت «$searchText» في خانة البحث."
+            ) else AgentExecutionOutcome.FailedImmediately(
+                "لم أجد خانة كتابة للبحث على الشاشة الحالية."
+            )
         }
         if (trimmedCommand.contains("اقرأ الشاشة") || trimmedCommand.contains("اقرا الشاشة")) {
             val texts = actionBridge.readScreenTexts()
