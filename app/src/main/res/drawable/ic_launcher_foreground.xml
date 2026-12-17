@@ -4,18 +4,11 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Chat bubble: white rounded bubble with a small tail, on the dark background. -->
+    <!-- Musa AI: bold M formed by two pillars and a spark of intelligence. -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M54,22 C32.5,22 16,36.5 16,54 C16,63.5 20.4,72.2 27.3,78.4 L24,92 L38.5,86.4 C43.2,88.2 48.4,89 54,89 C75.5,89 92,74.5 92,57 C92,39.5 75.5,22 54,22 Z" />
-    <!-- Three dots inside the bubble. -->
+        android:pathData="M28,78 L28,34 L38,34 L54,58 L70,34 L80,34 L80,78 L68,78 L68,52 L54,72 L40,52 L40,78 Z" />
     <path
-        android:fillColor="#FF0E7490"
-        android:pathData="M38,55m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
-    <path
-        android:fillColor="#FF0E7490"
-        android:pathData="M54,55m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
-    <path
-        android:fillColor="#FF0E7490"
-        android:pathData="M70,55m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+        android:fillColor="#FF38BDF8"
+        android:pathData="M54,14 L57.5,23.5 L67,27 L57.5,30.5 L54,40 L50.5,30.5 L41,27 L50.5,23.5 Z" />
 </vector>
