@@ -1127,60 +1127,38 @@ private fun CloudModelsSectionList(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = SimpleArabicCopy.cleanUserSummary(model.title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MusaPalette.TextPrimary
-                            )
-                            StatusPill(
-                                label = model.speedLabel,
-                                tint = MusaPalette.TextSecondary
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = SimpleArabicCopy.cleanUserSummary(model.description),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MusaPalette.TextSecondary
+                            text = SimpleArabicCopy.cleanUserSummary(model.title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MusaPalette.TextPrimary,
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = model.speedLabel + if (isSelected) " • مختار" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) MusaPalette.Accent else MusaPalette.TextSecondary,
+                            maxLines = 1
                         )
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        StatusPill(
-                            label = if (model.hasKey) "جاهز • " + model.maskedKey else "محتاج مفتاح",
-                            tint = if (model.hasKey) MusaPalette.SafeGreen else MusaPalette.DangerRed
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ActionChip(
-                                label = if (model.hasKey) "تغيير المفتاح" else "إضافة مفتاح",
-                                background = MusaPalette.AccentSoft,
-                                contentColor = MusaPalette.Accent,
-                                onClick = { keyTarget = model; keyText = "" },
-                                tag = "musa-cloud-key-btn-${model.id}"
-                            )
-                            if (model.hasKey) {
-                                ActionChip(
-                                    label = "حذف المفتاح",
-                                    background = MusaPalette.DangerRed.copy(alpha = 0.14f),
-                                    contentColor = MusaPalette.DangerRed,
-                                    onClick = { onSetKey(model.id, "") },
-                                    tag = "musa-cloud-key-del-${model.id}"
-                                )
-                            }
-                        }
-                        if (isSelected) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            StatusPill(
-                                label = SimpleArabicCopy.MODEL_SELECTED_BADGE,
-                                tint = MusaPalette.Accent
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Surface(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .clickable { keyTarget = model; keyText = "" }
+                            .testTag("musa-cloud-key-btn-${model.id}"),
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = if (model.hasKey) MusaPalette.SafeGreen.copy(alpha = 0.16f)
+                            else MusaPalette.DangerRed.copy(alpha = 0.14f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "🔑",
+                                style = MaterialTheme.typography.titleMedium
                             )
                         }
                     }
@@ -1215,8 +1193,15 @@ private fun CloudModelsSectionList(
                 }) { Text("حفظ") }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { keyTarget = null; keyText = "" }) {
-                    Text("إلغاء")
+                Row {
+                    if (target.hasKey) {
+                        androidx.compose.material3.TextButton(onClick = {
+                            onSetKey(target.id, ""); keyTarget = null; keyText = ""
+                        }) { Text("حذف المفتاح", color = MusaPalette.DangerRed) }
+                    }
+                    androidx.compose.material3.TextButton(onClick = { keyTarget = null; keyText = "" }) {
+                        Text("إلغاء")
+                    }
                 }
             }
         )
