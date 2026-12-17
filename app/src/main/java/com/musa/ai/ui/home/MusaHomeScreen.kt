@@ -9,6 +9,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -171,6 +173,7 @@ fun MusaHomeScreen(
     onSelectModel: (String) -> Unit = {},
     onSelectDrawerItem: (DrawerNavItem) -> Unit = {},
     onSelectHistory: (String) -> Unit = {},
+    onRenameConversation: (String, String) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit = {},
     onNewChat: () -> Unit,
     onApproveRequest: () -> Unit,
@@ -227,6 +230,7 @@ fun MusaHomeScreen(
                         coroutineScope.launch { drawerState.close() }
                         onSelectHistory(historyId)
                     },
+                    onRenameConversation = onRenameConversation,
                     onOpenSettings = {
                         coroutineScope.launch { drawerState.close() }
                         onOpenSettings()
@@ -1065,6 +1069,7 @@ private fun CleanMessageComposer(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MusaNavigationDrawerContent(
     uiState: MusaHomeUiState,
@@ -1073,10 +1078,17 @@ private fun MusaNavigationDrawerContent(
     onSearchQueryChange: (String) -> Unit,
     onSelectDrawerItem: (DrawerNavItem) -> Unit,
     onSelectConversation: (String) -> Unit,
+    onRenameConversation: (String, String) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit,
     onNewChat: () -> Unit
 ) {
     val filteredConversations = uiState.filteredHistory(searchQuery)
+    var renameTarget by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<ChatHistoryEntry?>(null)
+    }
+    var renameText by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf("")
+    }
 
     ModalDrawerSheet(
         modifier = Modifier
@@ -1162,7 +1174,13 @@ private fun MusaNavigationDrawerContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelectConversation(entry.id) }
+                                .combinedClickable(
+                                    onClick = { onSelectConversation(entry.id) },
+                                    onLongClick = {
+                                        renameTarget = entry
+                                        renameText = entry.title
+                                    }
+                                )
                                 .testTag("musa-drawer-conv-${entry.id}"),
                             shape = RoundedCornerShape(12.dp),
                             color = if (isActive) colors.accentSoft else Color.Transparent
@@ -1283,6 +1301,32 @@ private fun MusaNavigationDrawerContent(
                 }
             }
         }
+    }
+}
+
+    renameTarget?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("تغيير اسم المحادثة") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    onRenameConversation(target.id, renameText)
+                    renameTarget = null
+                }) { Text("حفظ") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { renameTarget = null }) {
+                    Text("إلغاء")
+                }
+            }
+        )
     }
 }
 

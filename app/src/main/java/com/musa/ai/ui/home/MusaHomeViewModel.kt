@@ -635,6 +635,23 @@ class MusaHomeViewModel(
         workspaceStore.saveTasks(_homeUiState.value.taskEntries)
     }
 
+    fun renameConversation(conversationId: String, newTitle: String) {
+        val title = newTitle.trim()
+        if (title.isBlank()) return
+        val stored = workspaceStore.loadConversations()
+            .firstOrNull { it.entry.id == conversationId } ?: return
+        workspaceStore.saveConversation(
+            stored.copy(entry = stored.entry.copy(title = title))
+        )
+        _homeUiState.update { current ->
+            current.copy(
+                historyEntries = current.historyEntries.map {
+                    if (it.id == conversationId) it.copy(title = title) else it
+                }
+            )
+        }
+    }
+
     fun deleteConversation(conversationId: String) {
         workspaceStore.deleteConversation(conversationId)
         val remaining = workspaceStore.loadConversations()
