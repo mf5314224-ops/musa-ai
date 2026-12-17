@@ -174,6 +174,8 @@ fun MusaHomeScreen(
     onSelectDrawerItem: (DrawerNavItem) -> Unit = {},
     onSelectHistory: (String) -> Unit = {},
     onRenameConversation: (String, String) -> Unit = { _, _ -> },
+    onDeleteConversation: (String) -> Unit = {},
+    onTogglePinConversation: (String) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onNewChat: () -> Unit,
     onApproveRequest: () -> Unit,
@@ -231,6 +233,8 @@ fun MusaHomeScreen(
                         onSelectHistory(historyId)
                     },
                     onRenameConversation = onRenameConversation,
+                    onDeleteConversation = onDeleteConversation,
+                    onTogglePinConversation = onTogglePinConversation,
                     onOpenSettings = {
                         coroutineScope.launch { drawerState.close() }
                         onOpenSettings()
@@ -1079,6 +1083,8 @@ private fun MusaNavigationDrawerContent(
     onSelectDrawerItem: (DrawerNavItem) -> Unit,
     onSelectConversation: (String) -> Unit,
     onRenameConversation: (String, String) -> Unit = { _, _ -> },
+    onDeleteConversation: (String) -> Unit = {},
+    onTogglePinConversation: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
     onNewChat: () -> Unit
 ) {
@@ -1088,6 +1094,12 @@ private fun MusaNavigationDrawerContent(
     }
     var renameText by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf("")
+    }
+    var menuTarget by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<ChatHistoryEntry?>(null)
+    }
+    var deleteTarget by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<ChatHistoryEntry?>(null)
     }
 
     ModalDrawerSheet(
@@ -1176,10 +1188,7 @@ private fun MusaNavigationDrawerContent(
                                 .clip(RoundedCornerShape(12.dp))
                                 .combinedClickable(
                                     onClick = { onSelectConversation(entry.id) },
-                                    onLongClick = {
-                                        renameTarget = entry
-                                        renameText = entry.title
-                                    }
+                                    onLongClick = { menuTarget = entry }
                                 )
                                 .testTag("musa-drawer-conv-${entry.id}"),
                             shape = RoundedCornerShape(12.dp),
@@ -1202,7 +1211,7 @@ private fun MusaNavigationDrawerContent(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = entry.timeLabel,
+                                    text = if (entry.isPinned) "مثبّتة • " + entry.timeLabel else entry.timeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.textMuted
                                 )
@@ -1301,6 +1310,44 @@ private fun MusaNavigationDrawerContent(
                 }
             }
         }
+    }
+    menuTarget?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { menuTarget = null },
+            title = { Text(SimpleArabicCopy.cleanUserSummary(target.title)) },
+            text = {
+                Column {
+                    androidx.compose.material3.TextButton(onClick = {
+                        menuTarget = null; renameTarget = target; renameText = target.title
+                    }) { Text("تغيير الاسم") }
+                    androidx.compose.material3.TextButton(onClick = {
+                        menuTarget = null; onTogglePinConversation(target.id)
+                    }) { Text(if (target.isPinned) "إلغاء التثبيت" else "تثبيت في الأعلى") }
+                    androidx.compose.material3.TextButton(onClick = {
+                        menuTarget = null; deleteTarget = target
+                    }) { Text("حذف المحادثة", color = colors.danger) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { menuTarget = null }) { Text("إلغاء") }
+            }
+        )
+    }
+    deleteTarget?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("حذف المحادثة؟") },
+            text = { Text("هتتمسح «" + SimpleArabicCopy.cleanUserSummary(target.title) + "» نهائيًا.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    onDeleteConversation(target.id); deleteTarget = null
+                }) { Text("حذف", color = colors.danger) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { deleteTarget = null }) { Text("إلغاء") }
+            }
+        )
     }
     renameTarget?.let { target ->
         androidx.compose.material3.AlertDialog(
@@ -1490,7 +1537,7 @@ private fun ModelPickerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelect(model.id) }
+                                .clickable(enabled = !model.id.startsWith("local:") || model.isDownloaded) { onSelect(model.id) }
                                 .testTag("musa-model-option-${model.id}"),
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) colors.accentSoft else colors.surfaceElevated,
@@ -1514,9 +1561,11 @@ private fun ModelPickerDialog(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = model.description,
+                                        text = if (model.id.startsWith("local:") && !model.isDownloaded)
+                                            "غير محمّل — حمّله من الإعدادات" else model.description,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary
+                                        color = if (model.id.startsWith("local:") && !model.isDownloaded)
+                                            colors.danger else colors.textSecondary
                                     )
                                 }
                                 if (isSelected) {

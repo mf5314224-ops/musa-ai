@@ -652,6 +652,16 @@ class MusaHomeViewModel(
         }
     }
 
+    fun togglePinConversation(conversationId: String) {
+        val stored = workspaceStore.loadConversations()
+            .firstOrNull { it.entry.id == conversationId } ?: return
+        val updated = stored.copy(entry = stored.entry.copy(isPinned = !stored.entry.isPinned))
+        workspaceStore.saveConversation(updated)
+        _homeUiState.update { current ->
+            current.copy(historyEntries = workspaceStore.loadConversations().map { it.entry })
+        }
+    }
+
     fun deleteConversation(conversationId: String) {
         workspaceStore.deleteConversation(conversationId)
         val remaining = workspaceStore.loadConversations()

@@ -836,13 +836,13 @@ class SharedPrefsWorkspaceStore(
                         .joinToString(MF)
                 }
                 fields(conv.entry.id, conv.entry.title, conv.entry.lastMessagePreview,
-                    conv.entry.timeLabel, conv.projectId ?: "") + F + msgs
+                    conv.entry.timeLabel, conv.projectId ?: "") + F + msgs + F + conv.entry.isPinned.toString()
             }
         fun decodeConversations(raw: String): List<StoredConversation> =
             if (raw.isBlank()) emptyList() else raw.split(R).mapNotNull { rec ->
                 val p = rec.split(F)
                 if (p.size < 5) null else StoredConversation(
-                    entry = ChatHistoryEntry(p[0], p[1], p[2], p[3]),
+                    entry = ChatHistoryEntry(p[0], p[1], p[2], p[3], p.getOrNull(6)?.toBooleanStrictOrNull() ?: false),
                     messages = (p.getOrNull(5) ?: "").split(M).filter { it.isNotBlank() }.mapNotNull { mr ->
                         val mp = mr.split(MF)
                         if (mp.size < 4) null else SimpleChatMessage(

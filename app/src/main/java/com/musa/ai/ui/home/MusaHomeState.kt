@@ -14,12 +14,14 @@ data class SimpleChatMessage(
 data class ModelOption(
     val id: String,
     val title: String,
-    val description: String
+    val description: String,
+    val isDownloaded: Boolean = true
 )
 
 enum class ModelDownloadStatus {
     NOT_DOWNLOADED,
     DOWNLOADING,
+    PAUSED,
     DOWNLOADED
 }
 
@@ -30,7 +32,8 @@ data class DownloadableModelEntry(
     val sizeLabel: String,
     val status: ModelDownloadStatus = ModelDownloadStatus.NOT_DOWNLOADED,
     val downloadProgressPercent: Int = 0,
-    val isActive: Boolean = false
+    val isActive: Boolean = false,
+    val resumedBytes: Long = 0L
 )
 
 data class CloudModelEntry(
@@ -58,7 +61,8 @@ data class ChatHistoryEntry(
     val id: String,
     val title: String,
     val lastMessagePreview: String,
-    val timeLabel: String
+    val timeLabel: String,
+    val isPinned: Boolean = false
 )
 
 enum class AgentTaskStatus {
@@ -199,8 +203,9 @@ data class MusaHomeUiState(
 
     fun filteredHistory(query: String): List<ChatHistoryEntry> {
         val normalized = query.trim().lowercase()
-        if (normalized.isEmpty()) return historyEntries
-        return historyEntries.filter { entry ->
+        val sorted = historyEntries.sortedByDescending { it.isPinned }
+        if (normalized.isEmpty()) return sorted
+        return sorted.filter { entry ->
             entry.title.lowercase().contains(normalized) ||
                 entry.lastMessagePreview.lowercase().contains(normalized)
         }
@@ -209,8 +214,7 @@ data class MusaHomeUiState(
 
 val DefaultModelOptions: List<ModelOption> =
     ModelCatalog.ALL
-        .filter { it.id in setOf("qwen3.5-9b", "gemma4-e4b", "qwen3.5-4b", "phi-4-mini", "qwen3-4b") }
-        .map { ModelOption(id = "local:" + it.id, title = it.displayName, description = "محلي على الهاتف • " + it.sizeLabel) } +
+        .map { ModelOption(id = "local:" + it.id, title = it.displayName, description = "محلي على الهاتف • " + it.sizeLabel, isDownloaded = false) } +
         CloudModels.TEXT_CHAT_MODELS.map {
             ModelOption(id = "cloud:" + it.id, title = it.displayName, description = "سحابي مجاني • " + it.provider.displayName)
         }
