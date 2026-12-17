@@ -128,6 +128,7 @@ fun MusaSettingsScreen(
     isNotificationsEnabled: Boolean = true,
     onOpenSubscription: () -> Unit = {},
     onDownloadModel: (String) -> Unit = {},
+    onCancelDownloadModel: (String) -> Unit = {},
     onActivateDownloadedModel: (String) -> Unit = {},
     onDeleteDownloadedModel: (String) -> Unit = {},
     onSelectCloudModel: (String) -> Unit = {},
@@ -253,7 +254,8 @@ fun MusaSettingsScreen(
                             query = searchQuery,
                             onDownload = onDownloadModel,
                             onActivate = onActivateDownloadedModel,
-                            onDelete = onDeleteDownloadedModel
+                            onDelete = onDeleteDownloadedModel,
+                            onCancelDownload = onCancelDownloadModel
                         )
 
                         SettingsSection.CLOUD_MODELS -> CloudModelsSectionList(
@@ -878,7 +880,8 @@ private fun DownloadableModelsSectionList(
     query: String,
     onDownload: (String) -> Unit,
     onActivate: (String) -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
+    onCancelDownload: (String) -> Unit = {}
 ) {
     val q = query.trim().lowercase()
     val filtered = if (q.isEmpty()) {
@@ -916,6 +919,7 @@ private fun DownloadableModelsSectionList(
                 ModelDownloadStatus.DOWNLOADED -> MusaPalette.SafeGreen
                 ModelDownloadStatus.DOWNLOADING -> MusaPalette.Accent
                 ModelDownloadStatus.NOT_DOWNLOADED -> MusaPalette.TextMuted
+                ModelDownloadStatus.PAUSED -> MusaPalette.Accent
             }
 
             Surface(
@@ -1003,6 +1007,30 @@ private fun DownloadableModelsSectionList(
                                         text = "${model.downloadProgressPercent}%",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MusaPalette.Accent
+                                    )
+                                    ActionChip(
+                                        label = "إيقاف مؤقت",
+                                        background = MusaPalette.AccentSoft,
+                                        contentColor = MusaPalette.Accent,
+                                        onClick = { onCancelDownload(model.id) },
+                                        tag = "musa-pause-model-btn-${model.id}"
+                                    )
+                                    ActionChip(
+                                        label = "إلغاء",
+                                        background = MusaPalette.DangerRed.copy(alpha = 0.14f),
+                                        contentColor = MusaPalette.DangerRed,
+                                        onClick = { onCancelDownload(model.id) },
+                                        tag = "musa-cancel-model-btn-${model.id}"
+                                    )
+                                }
+
+                                ModelDownloadStatus.PAUSED -> {
+                                    ActionChip(
+                                        label = "استئناف",
+                                        background = MusaPalette.Accent,
+                                        contentColor = Color.White,
+                                        onClick = { onDownload(model.id) },
+                                        tag = "musa-resume-model-btn-${model.id}"
                                     )
                                 }
 

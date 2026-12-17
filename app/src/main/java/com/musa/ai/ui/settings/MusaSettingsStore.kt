@@ -309,6 +309,7 @@ fun buildDownloadableModelsState(
                 ModelDownloadStatus.DOWNLOADED -> 100
                 ModelDownloadStatus.DOWNLOADING -> progress ?: 0
                 ModelDownloadStatus.NOT_DOWNLOADED -> 0
+                ModelDownloadStatus.PAUSED -> 0
             },
             isActive = status == ModelDownloadStatus.DOWNLOADED && base.id == resolvedActiveId
         )
