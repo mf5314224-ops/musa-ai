@@ -649,35 +649,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val ids = chatHistory.getConversationIds()
                 val titles = chatHistory.getConversationTitles()
                 _ui.update { it.copy(savedConversationIds = ids, savedConversationTitles = titles) }
-                val latestId = ids.firstOrNull()
-                    ?: return@launch
-                currentConversationId = latestId
-                val rows = chatHistory.observeMessages(latestId).first()
-                if (rows.isEmpty()) return@launch
-                if (_ui.value.messages.isNotEmpty()) return@launch
-                val restored = rows.map { row ->
-                    val interrupted = row.isStreaming
-                    val base = ChatMessage(
-                        id = row.id,
-                        role = if (row.role == "USER") Role.USER else Role.MODEL,
-                        text = row.text,
-                        isStreaming = false,
-                        source = if (row.source == "CLOUD") Source.CLOUD else Source.ON_DEVICE,
-                        stats = if (row.statsElapsedMs != null) {
-                            GenStats(row.statsElapsedMs, row.statsChars ?: row.text.length)
-                        } else {
-                            null
-                        },
-                        hasVisibleContent = row.text.isNotEmpty()
-                    )
-                    if (interrupted && row.role == "MODEL") {
-                        base.copy(
-                            text = (row.text.ifBlank { "— رسالة لم تكتمل" }) +
-                                "\n\n(انقطع التوليد — أعد المحاولة)"
-                        )
-                    } else base
-                }
-                _ui.update { it.copy(messages = restored) }
+                // محمود: عند فتح التطبيق تبدأ محادثة جديدة دائمًا.
+                // المحادثات القديمة محفوظة في الشريط الجانبي.
+                currentConversationId = UUID.randomUUID().toString()
                 chatHistory.markInterruptedMessages()
             } catch (e: Exception) {
                 // History is best-effort: a DB failure must never break chat.
