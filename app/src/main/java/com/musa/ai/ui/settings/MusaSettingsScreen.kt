@@ -132,6 +132,7 @@ fun MusaSettingsScreen(
     onActivateDownloadedModel: (String) -> Unit = {},
     onDeleteDownloadedModel: (String) -> Unit = {},
     onSelectCloudModel: (String) -> Unit = {},
+    onSetCloudKey: (String, String) -> Unit = { _, _ -> },
     onTogglePhoneControl: (Boolean) -> Unit = {},
     onSelectPhoneControlLevel: (PhoneControlLevel) -> Unit = {},
     onToggleMemory: (Boolean) -> Unit = {},
@@ -262,7 +263,8 @@ fun MusaSettingsScreen(
                             models = cloudModels,
                             selectedModelId = selectedCloudModelId,
                             query = searchQuery,
-                            onSelect = onSelectCloudModel
+                            onSelect = onSelectCloudModel,
+                            onSetKey = onSetCloudKey
                         )
 
                         SettingsSection.PHONE_CONTROL -> PhoneControlSectionList(
@@ -1066,8 +1068,15 @@ private fun CloudModelsSectionList(
     models: List<CloudModelEntry>,
     selectedModelId: String,
     query: String,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    onSetKey: (String, String) -> Unit = { _, _ -> }
 ) {
+    var keyTarget by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<CloudModelEntry?>(null)
+    }
+    var keyText by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf("")
+    }
     val q = query.trim().lowercase()
     val filtered = if (q.isEmpty()) {
         models
@@ -1143,16 +1152,74 @@ private fun CloudModelsSectionList(
                             color = MusaPalette.TextSecondary
                         )
                     }
-                    if (isSelected) {
-                        Spacer(modifier = Modifier.width(8.dp))
+                    Column(horizontalAlignment = Alignment.End) {
                         StatusPill(
-                            label = SimpleArabicCopy.MODEL_SELECTED_BADGE,
-                            tint = MusaPalette.Accent
+                            label = if (model.hasKey) "جاهز • " + model.maskedKey else "محتاج مفتاح",
+                            tint = if (model.hasKey) MusaPalette.SafeGreen else MusaPalette.DangerRed
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ActionChip(
+                                label = if (model.hasKey) "تغيير المفتاح" else "إضافة مفتاح",
+                                background = MusaPalette.AccentSoft,
+                                contentColor = MusaPalette.Accent,
+                                onClick = { keyTarget = model; keyText = "" },
+                                tag = "musa-cloud-key-btn-${model.id}"
+                            )
+                            if (model.hasKey) {
+                                ActionChip(
+                                    label = "حذف المفتاح",
+                                    background = MusaPalette.DangerRed.copy(alpha = 0.14f),
+                                    contentColor = MusaPalette.DangerRed,
+                                    onClick = { onSetKey(model.id, "") },
+                                    tag = "musa-cloud-key-del-${model.id}"
+                                )
+                            }
+                        }
+                        if (isSelected) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            StatusPill(
+                                label = SimpleArabicCopy.MODEL_SELECTED_BADGE,
+                                tint = MusaPalette.Accent
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+    keyTarget?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { keyTarget = null },
+            title = { Text("مفتاح " + target.speedLabel) },
+            text = {
+                Column {
+                    Text(
+                        text = if (target.hasKey) "المفتاح الحالي: " + target.maskedKey else "لا يوجد مفتاح محفوظ.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = keyText,
+                        onValueChange = { keyText = it },
+                        singleLine = true,
+                        label = { Text("المفتاح الجديد") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    if (keyText.isNotBlank()) onSetKey(target.id, keyText.trim())
+                    keyTarget = null; keyText = ""
+                }) { Text("حفظ") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { keyTarget = null; keyText = "" }) {
+                    Text("إلغاء")
+                }
+            }
+        )
     }
 }
 
