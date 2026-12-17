@@ -125,6 +125,8 @@ interface RealAgentActionBridge {
     fun readScreenTexts(): List<String> = emptyList()
     fun tapAt(x: Float, y: Float): Boolean
     fun typeIntoFirstEditable(text: String): Boolean
+    fun tapByText(text: String): Boolean = false
+    fun scrollDown(): Boolean = false
 }
 
 class AccessibilityRealAgentActionBridge(
@@ -213,6 +215,16 @@ class AccessibilityRealAgentActionBridge(
     override fun typeIntoFirstEditable(text: String): Boolean {
         val service = MusaAccessibilityService.connectedInstance ?: return false
         return service.typeIntoFirstEditable(text)
+    }
+
+    override fun tapByText(text: String): Boolean {
+        val service = MusaAccessibilityService.connectedInstance ?: return false
+        return service.clickByText(text)
+    }
+
+    override fun scrollDown(): Boolean {
+        val service = MusaAccessibilityService.connectedInstance ?: return false
+        return service.scrollForward(null)
     }
 }
 
