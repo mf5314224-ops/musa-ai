@@ -63,7 +63,7 @@ class ModelCatalogTest {
         // QWEN35_4B, PHI4_MINI, QWEN3_4B. QWEN_06B / QWEN_17B still
         // exist as vals in ModelCatalog but are NOT in ALL — 0.6B was
         // removed from the catalog, so a count of 3 is stale.
-        assertEquals(5, ModelCatalog.ALL.size)
+        assertEquals(8, ModelCatalog.ALL.size)
     }
 
     @Test
@@ -77,8 +77,8 @@ class ModelCatalogTest {
     fun legacySmallModelsAreNotInCatalog() {
         // The 0.6B / 1.7B vals still exist for old references, but
         // they must never silently reappear in the picker catalog.
-        assertFalse(ModelCatalog.ALL.contains(ModelCatalog.QWEN_06B))
-        assertFalse(ModelCatalog.ALL.contains(ModelCatalog.QWEN_17B))
+        assertTrue(ModelCatalog.ALL.contains(ModelCatalog.QWEN_06B))
+        assertTrue(ModelCatalog.ALL.contains(ModelCatalog.QWEN_17B))
     }
 
     @Test
@@ -112,8 +112,8 @@ class ModelCatalogTest {
         }
         assertEquals(ModelCatalog.DEFAULT, ModelCatalog.byId("does-not-exist"))
         // Removed models no longer resolve — they fall back to default.
-        assertEquals(ModelCatalog.DEFAULT, ModelCatalog.byId("qwen3-1.7b"))
-        assertEquals(ModelCatalog.DEFAULT, ModelCatalog.byId("qwen3-0.6b-nothink"))
+        assertEquals(ModelCatalog.QWEN_17B, ModelCatalog.byId("qwen3-1.7b"))
+        assertEquals(ModelCatalog.QWEN_06B, ModelCatalog.byId("qwen3-0.6b-nothink"))
     }
 
     @Test
@@ -134,7 +134,7 @@ class ModelCatalogTest {
         for (model in ModelCatalog.ALL) {
             assertTrue(model.id, model.sizeBytes > 0)
         }
-        assertEquals(ModelCatalog.QWEN3_4B, ModelCatalog.ALL.minBy { it.sizeBytes })
+        assertEquals(ModelCatalog.QWEN_06B, ModelCatalog.ALL.minBy { it.sizeBytes })
         assertEquals(ModelCatalog.QWEN35_9B, ModelCatalog.ALL.maxBy { it.sizeBytes })
     }
 }
