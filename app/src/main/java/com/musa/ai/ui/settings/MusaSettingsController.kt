@@ -166,8 +166,10 @@ class MusaSettingsController(
         homeStateFlow.update { it.copy(isPhoneControlEnabled = enabled) }
         persistSnapshot()
         onStatusNotice(
-            if (enabled) "تم تفعيل التحكم بالهاتف." else "تم إيقاف التحكم بالهاتف مؤقتًا."
+            if (enabled) "فعّل خدمة موسى من إعدادات إمكانية الوصول ليتحكم بالهاتف."
+            else "تم إيقاف التحكم بالهاتف مؤقتًا."
         )
+        if (enabled) capabilityChecker.openAccessibilitySettings()
     }
 
     fun selectPhoneControlLevel(level: PhoneControlLevel) {
