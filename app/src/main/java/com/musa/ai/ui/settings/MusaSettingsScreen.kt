@@ -1183,33 +1183,6 @@ private fun PhoneControlSectionList(
             }
         }
 
-        item(key = "phone_control_accessibility") {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenAccessibilitySettings)
-                    .testTag("musa-open-accessibility-btn"),
-                shape = RoundedCornerShape(16.dp),
-                color = MusaPalette.GlassSurface,
-                border = BorderStroke(0.5.dp, MusaPalette.GlassBorder)
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Text(
-                        text = "إعدادات إمكانية الوصول في الجهاز",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MusaPalette.TextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "افتح إعدادات الجهاز لتفعيل خدمة موسى عند الحاجة للتحكم بالهاتف.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MusaPalette.TextSecondary
-                    )
-                }
-            }
-        }
-
         item(key = "phone_control_level_header") {
             Column(modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text(
