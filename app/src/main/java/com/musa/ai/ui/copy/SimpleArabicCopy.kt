@@ -224,6 +224,7 @@ object SimpleArabicCopy {
     fun modelDownloadStatusLabel(status: ModelDownloadStatus): String = when (status) {
         ModelDownloadStatus.NOT_DOWNLOADED -> "غير محمّل"
         ModelDownloadStatus.DOWNLOADING -> "جارٍ التحميل"
+        ModelDownloadStatus.PAUSED -> "متوقف مؤقتًا"
         ModelDownloadStatus.DOWNLOADED -> "محمّل على الجهاز"
     }
 
