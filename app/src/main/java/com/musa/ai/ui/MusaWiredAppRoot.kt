@@ -56,6 +56,7 @@ fun MusaWiredAppRoot(
     onClearHistoryExternal: (() -> Unit)? = null,
     onDownloadModelExternal: ((String) -> Unit)? = null,
     onCancelDownloadExternal: (() -> Unit)? = null,
+    onSelectModelExternal: ((String) -> Unit)? = null,
     onActivateModelExternal: ((String) -> Unit)? = null,
     onDeleteModelExternal: ((String) -> Unit)? = null,
     onSelectAppearanceExternal: ((AppAppearanceMode) -> Unit)? = null,
@@ -175,7 +176,7 @@ fun MusaWiredAppRoot(
                     if (handler != null) handler(text) else viewModel.sendMessage(text)
                 },
                 onToggleAgentMode = { viewModel.toggleAgentMode() },
-                onSelectModel = { viewModel.selectModel(it) },
+                onSelectModel = { viewModel.selectModel(it); onSelectModelExternal?.invoke(it) },
                 onSelectDrawerItem = { viewModel.onDrawerItemSelected(it) },
                 onSelectHistory = { historyId -> viewModel.openConversation(historyId) },
                 onRenameConversation = { id, title -> viewModel.renameConversation(id, title) },
