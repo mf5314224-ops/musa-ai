@@ -171,6 +171,16 @@ class MusaHomeViewModel(
                 .firstOrNull { text.startsWith(it) }
             if (memoryPrefix != null) {
                 settings.addMemory(text.removePrefix(memoryPrefix).trim())
+            } else {
+                // تعلّم تلقائي من المحادثة: تفضيلات ومعلومات شخصية
+                val learnMarkers = listOf(
+                    "أنا بحب", "انا بحب", "بحب ", "أحب ", "احب ", "بفضل ", "أفضل ", "افضل ",
+                    "ما بحبش", "مابحبش", "بكره ", "اسمي ", "أنا من ", "انا من ",
+                    "شغلي ", "بشتغل ", "عندي محل", "تليفوني ", "عاوزك دايما", "عايزك دايما"
+                )
+                if (learnMarkers.any { text.contains(it) } && text.length in 4..200) {
+                    settings.addMemory(text)
+                }
             }
         }
         val extrasSnapshot = _extrasState.value
