@@ -132,7 +132,7 @@ object ModelCatalog {
         thinkingCapable = true
     )
 
-    val ALL: List<ModelInfo> = listOf(QWEN35_9B, GEMMA4_E4B, QWEN35_4B, PHI4_MINI, QWEN3_4B)
+    val ALL: List<ModelInfo> = listOf(QWEN35_9B, GEMMA4_E4B, QWEN35_4B, PHI4_MINI, QWEN3_4B, GEMMA4_E2B, QWEN_17B, QWEN_06B)
 
     /**
      * C-038 (C-033 follow-up) — the seven PLACEHOLDER entries from
