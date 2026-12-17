@@ -1114,6 +1114,24 @@ class MusaAccessibilityService : AccessibilityService() {
     }
 
     /** Finds the first editable field on screen and types [text] into it. */
+
+    fun readCurrentScreenTexts(maxItems: Int = 60): List<String> {
+        val root = rootInActiveWindow ?: return emptyList()
+        val collected = LinkedHashSet<String>()
+        fun traverse(node: AccessibilityNodeInfo?) {
+            if (node == null || collected.size >= maxItems) return
+            if (!node.isPassword) {
+                val text = node.text?.toString()?.trim()
+                val desc = node.contentDescription?.toString()?.trim()
+                if (!text.isNullOrEmpty() && text.length in 1..200) collected += text
+                else if (!desc.isNullOrEmpty() && desc.length in 1..200) collected += desc
+            }
+            for (i in 0 until node.childCount) traverse(node.getChild(i))
+        }
+        traverse(root)
+        return collected.toList()
+    }
+
     fun typeIntoFirstEditable(text: String): Boolean {
         if (emergencyStopRequested) return false
         val node = findFirstEditable() ?: run {
