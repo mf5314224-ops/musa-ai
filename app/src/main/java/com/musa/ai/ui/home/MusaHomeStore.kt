@@ -457,6 +457,9 @@ class AndroidVoiceInteractionController(
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady: Boolean = false
     private var isVoiceChatActive: Boolean = false
+    private var voiceRetries: Int = 0
+    private var pendingUtterance: ((String) -> Unit)? = null
+    private var pendingError: ((String) -> Unit)? = null
 
     private fun ensureTts() {
         if (textToSpeech != null) return
@@ -484,6 +487,9 @@ class AndroidVoiceInteractionController(
         onError: (String) -> Unit
     ) {
         isVoiceChatActive = true
+        voiceRetries = 0
+        pendingUtterance = onUserUtterance
+        pendingError = onError
         ensureTts()
         listenOnce(continuousVoiceChat = true, onResult = onUserUtterance, onError = onError)
     }
@@ -492,12 +498,36 @@ class AndroidVoiceInteractionController(
         if (!isVoiceChatActive) return
         ensureTts()
         if (ttsReady) {
+            textToSpeech?.setOnUtteranceProgressListener(
+                object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) = resumeListening()
+                    @Deprecated("deprecated")
+                    override fun onError(utteranceId: String?) = resumeListening()
+                }
+            )
             textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "musa-voice-reply")
+        } else {
+            resumeListening()
+        }
+    }
+
+    private fun resumeListening() {
+        if (!isVoiceChatActive) return
+        val onU = pendingUtterance ?: return
+        val onE = pendingError ?: return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (isVoiceChatActive) {
+                voiceRetries = 0
+                listenOnce(continuousVoiceChat = true, onResult = onU, onError = onE)
+            }
         }
     }
 
     override fun stopVoiceChat() {
         isVoiceChatActive = false
+        pendingUtterance = null
+        pendingError = null
         speechRecognizer?.cancel()
         textToSpeech?.stop()
     }
@@ -534,7 +564,14 @@ class AndroidVoiceInteractionController(
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
             override fun onError(error: Int) {
-                if (!continuousVoiceChat || isVoiceChatActive) {
+                if (continuousVoiceChat && isVoiceChatActive && voiceRetries < 5) {
+                    voiceRetries++
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (isVoiceChatActive) {
+                            listenOnce(continuousVoiceChat = true, onResult = onResult, onError = onError)
+                        }
+                    }, 700)
+                } else if (!continuousVoiceChat || isVoiceChatActive) {
                     onError("تعذّر التقاط الصوت بوضوح، حاول مرة أخرى.")
                 }
             }
