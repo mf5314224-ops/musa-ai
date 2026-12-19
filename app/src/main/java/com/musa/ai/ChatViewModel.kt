@@ -1192,10 +1192,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val userMsg = ChatMessage(id = nextId++, role = Role.USER, text = prompt)
         _ui.update { it.copy(messages = it.messages + userMsg, input = "", isGenerating = true) }
         viewModelScope.launch {
-            kotlinx.coroutines.delay(60_000L)
+            kotlinx.coroutines.delay(150_000L)
             if (_ui.value.isGenerating) {
                 interruptGeneration()
-                _ui.update { it.copy(engineError = "انتهت مهلة الانتظار (60 ثانية) دون وصول رد. أعد المحاولة.") }
+                _ui.update { it.copy(engineError = "انتهت مهلة الانتظار دون وصول رد. أعد المحاولة.") }
             }
         }
         // Fix 9 — one diagnostic trace per turn (in-memory only).

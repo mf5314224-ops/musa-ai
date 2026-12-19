@@ -1203,7 +1203,7 @@ object GeminiCloudClient {
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 30_000
+            conn.connectTimeout = 12_000
             conn.readTimeout = READ_TIMEOUT_MS
             conn.doOutput = true
             conn.outputStream.use { it.write(buildRequestJson(prompt, history).toByteArray(Charsets.UTF_8)) }
