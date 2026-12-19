@@ -27,15 +27,19 @@ class MusaSettingsWiringUnitTest {
         modelManager: InMemoryLocalModelManager = InMemoryLocalModelManager(),
         workspaceStore: InMemoryWorkspaceStore = InMemoryWorkspaceStore(),
         capabilityChecker: FakeDeviceCapabilityChecker = FakeDeviceCapabilityChecker()
-    ): MusaHomeViewModel = MusaHomeViewModel(
-        workspaceStore = workspaceStore,
-        settingsStore = settingsStore,
-        localModelManager = modelManager,
-        capabilityChecker = capabilityChecker,
-        chatBackend = LocalFirstChatBackend(),
-        agentExecutor = GuardedAgentTaskExecutor(),
-        scope = CoroutineScope(UnconfinedTestDispatcher())
-    )
+    ): MusaHomeViewModel {
+        val testDispatcher = UnconfinedTestDispatcher()
+        return MusaHomeViewModel(
+            workspaceStore = workspaceStore,
+            settingsStore = settingsStore,
+            localModelManager = modelManager,
+            capabilityChecker = capabilityChecker,
+            chatBackend = LocalFirstChatBackend(),
+            agentExecutor = GuardedAgentTaskExecutor(),
+            scope = CoroutineScope(testDispatcher),
+            agentDispatcher = testDispatcher
+        )
+    }
 
     @Test
     fun downloadableModelsDownloadActivateDeleteAndRespectLowStorage() = runTest {
