@@ -269,7 +269,7 @@ fun ModelCard(
 val DEFAULT_MODELS: List<ModelEntry> = listOf(
     // ── Available now ──
     ModelEntry(
-        id = "qwen3-1.7b", name = "Qwen3 1.7B — متوازن",
+        id = "qwen3-1.7b", name = "Qwen3 1.7B",
         vendor = "Qwen (Alibaba) via litert-community",
         category = ModelCategory.LOCAL, parametersB = 1.7, contextTokens = 4096,
         capabilities = setOf(ModelCapability.CHAT, ModelCapability.THINKING, ModelCapability.TOOLS, ModelCapability.STREAMING),
@@ -280,7 +280,7 @@ val DEFAULT_MODELS: List<ModelEntry> = listOf(
         installed = true, downloadBanned = false, requiresApiKey = false, status = ModelStatus.INSTALLED, selectable = true
     ),
     ModelEntry(
-        id = "qwen3-0.6b-nothink", name = "Qwen3 0.6B — سريع",
+        id = "qwen3-0.6b-nothink", name = "Qwen3 0.6B",
         vendor = "Qwen (Alibaba) via litert-community",
         category = ModelCategory.LOCAL, parametersB = 0.6, contextTokens = null,
         capabilities = setOf(ModelCapability.CHAT, ModelCapability.SUMMARIZATION, ModelCapability.STREAMING),
@@ -325,7 +325,7 @@ val DEFAULT_MODELS: List<ModelEntry> = listOf(
     ),
     // ── Different use ──
     ModelEntry(
-        id = "gemini-3.8-live", name = "Gemini 3.8 Live — صوت حي",
+        id = "gemini-3.8-live", name = "Gemini 3.8 Live",
         vendor = "Google",
         category = ModelCategory.CLOUD_LIVE_VOICE,
         capabilities = setOf(ModelCapability.LIVE_VOICE, ModelCapability.STREAMING),
@@ -337,7 +337,7 @@ val DEFAULT_MODELS: List<ModelEntry> = listOf(
     ),
     // ── Experimental / not ready ──
     ModelEntry(
-        id = "qwen3-4b-mixed-int4", name = "Qwen3 4B — محلي محتمل",
+        id = "qwen3-4b-mixed-int4", name = "Qwen3 4B",
         vendor = "Qwen (Alibaba) via litert-community",
         category = ModelCategory.LOCAL, parametersB = 4.0, contextTokens = 4096,
         capabilities = setOf(ModelCapability.CHAT, ModelCapability.THINKING, ModelCapability.STREAMING),
@@ -348,7 +348,7 @@ val DEFAULT_MODELS: List<ModelEntry> = listOf(
         installed = false, downloadBanned = false, requiresApiKey = false, status = ModelStatus.DOWNLOADABLE, selectable = false, doNotOfferAsChoice = true
     ),
     ModelEntry(
-        id = "gemma4-e2b", name = "Gemma 4 E2B — الأقوى",
+        id = "gemma4-e2b", name = "Gemma 4 E2B",
         vendor = "Google via litert-community",
         category = ModelCategory.LOCAL, parametersB = 2.0, contextTokens = 128000,
         capabilities = setOf(ModelCapability.CHAT, ModelCapability.STREAMING),
