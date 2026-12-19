@@ -51,12 +51,14 @@ class MusaHomeWiringUnitTest {
         store: InMemoryWorkspaceStore = InMemoryWorkspaceStore(),
         voice: FakeVoiceController = FakeVoiceController()
     ): Triple<MusaHomeViewModel, InMemoryWorkspaceStore, FakeVoiceController> {
+        val testDispatcher = UnconfinedTestDispatcher()
         val vm = MusaHomeViewModel(
             workspaceStore = store,
             chatBackend = LocalFirstChatBackend(),
             agentExecutor = GuardedAgentTaskExecutor(),
             voiceController = voice,
-            scope = CoroutineScope(UnconfinedTestDispatcher())
+            scope = CoroutineScope(testDispatcher),
+            agentDispatcher = testDispatcher
         )
         return Triple(vm, store, voice)
     }
