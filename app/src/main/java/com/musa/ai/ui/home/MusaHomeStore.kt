@@ -160,10 +160,67 @@ class AccessibilityRealAgentActionBridge(
 
     override fun openAppByName(query: String): Pair<Boolean, String> {
         val ctx = appContext ?: return false to "لا يوجد سياق للبحث في التطبيقات."
+        // بحث تقريبي بالاسم العربي/العامي (2026-12-19): «تلجرام» تلاقي
+        // Telegram، لا مطابقة حرفية. تطبيع + أسماء عامية + تحويل صوتي
+        // تقريبي + مسافة تحرير، واختيار الأقرب أو سؤال عند التعادل.
         fun norm(s: String): String = s.lowercase()
-            .replace(Regex("[\u064B-\u065F\u0670]"), "")
+            .replace(Regex("[\u064B-\u065F\u0670\u0640]"), "")
             .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
-            .replace('ى', 'ي').replace('ة', 'ه').trim()
+            .replace('ى', 'ي').replace('ة', 'ه')
+            .replace('ؤ', 'و').replace('ئ', 'ي')
+            .replace(Regex("[^\\p{L}\\p{N} ]"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        fun compact(s: String): String = norm(s).replace(" ", "")
+            .removePrefix("ال")
+        fun arabicToLatin(s: String): String {
+            val map = mapOf(
+                'ا' to "a", 'ب' to "b", 'ت' to "t", 'ث' to "th", 'ج' to "g",
+                'ح' to "h", 'خ' to "kh", 'د' to "d", 'ذ' to "z", 'ر' to "r",
+                'ز' to "z", 'س' to "s", 'ش' to "sh", 'ص' to "s", 'ض' to "d",
+                'ط' to "t", 'ظ' to "z", 'ع' to "a", 'غ' to "gh", 'ف' to "f",
+                'ق' to "q", 'ك' to "k", 'ل' to "l", 'م' to "m", 'ن' to "n",
+                'ه' to "h", 'و' to "w", 'ي' to "y", 'ة' to "a", 'ى' to "a"
+            )
+            return norm(s).map { map[it] ?: it.toString() }.joinToString("")
+                .replace(" ", "")
+        }
+        fun editDistance(a: String, b: String): Int {
+            if (a.isEmpty()) return b.length
+            if (b.isEmpty()) return a.length
+            var prev = IntArray(b.length + 1) { it }
+            for (i in 1..a.length) {
+                val cur = IntArray(b.length + 1)
+                cur[0] = i
+                for (j in 1..b.length) {
+                    cur[j] = minOf(
+                        prev[j] + 1,
+                        cur[j - 1] + 1,
+                        prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1
+                    )
+                }
+                prev = cur
+            }
+            return prev[b.length]
+        }
+        // درجة قرب 0..100 بين مصطلح بحث واسم تطبيق.
+        fun closeness(term: String, label: String): Int {
+            val t = compact(term)
+            val l = compact(label)
+            if (t.isEmpty() || l.isEmpty()) return 0
+            if (t == l) return 100
+            if (l.contains(t) || t.contains(l)) return 88
+            if (l.startsWith(t) || t.startsWith(l)) return 82
+            val dist = editDistance(t, l)
+            val maxLen = maxOf(t.length, l.length)
+            val ratio = 100 - (dist * 100 / maxLen)
+            // كلمات مشتركة (اسم من كلمتين كتب المستخدم واحدة منهما)
+            val termWords = norm(term).split(" ").filter { it.length > 2 }
+            val labelWords = norm(label).split(" ").filter { it.length > 2 }
+            val wordHit = termWords.any { tw ->
+                labelWords.any { lw -> lw == tw || editDistance(tw, lw) <= 1 }
+            }
+            return maxOf(ratio, if (wordHit) 76 else 0)
+        }
         val q = norm(query)
         if (q.isBlank()) return false to "اكتب اسم التطبيق بعد كلمة افتح."
         val pm = ctx.packageManager
@@ -173,38 +230,58 @@ class AccessibilityRealAgentActionBridge(
             it.activityInfo.packageName to it.loadLabel(pm).toString()
         }.distinctBy { it.first }
         val aliases = mapOf(
-            "كروم" to "chrome", "متصفح كروم" to "chrome", "المتصفح" to "chrome",
-            "واتساب" to "whatsapp", "واتس" to "whatsapp", "يوتيوب" to "youtube",
-            "فيسبوك" to "facebook", "انستجرام" to "instagram", "انستا" to "instagram",
-            "تيليجرام" to "telegram", "تليجرام" to "telegram", "جيميل" to "gmail",
-            "الكاميرا" to "camera", "كاميرا" to "camera", "الصور" to "photos",
-            "الخرائط" to "maps", "الملفات" to "files", "الإعدادات" to "settings",
-            "الاعدادات" to "settings", "الهاتف" to "phone", "الرسائل" to "messages",
-            "جهات الاتصال" to "contacts", "الساعة" to "clock", "الحاسبة" to "calculator"
+            "كروم" to "chrome", "متصفح كروم" to "chrome", "جوجل كروم" to "chrome",
+            "المتصفح" to "chrome", "متصفح" to "chrome",
+            "واتساب" to "whatsapp", "واتس اب" to "whatsapp", "واتس" to "whatsapp",
+            "يوتيوب" to "youtube", "يو تيوب" to "youtube",
+            "فيسبوك" to "facebook", "فيس بوك" to "facebook", "فيس" to "facebook",
+            "انستجرام" to "instagram", "انستا جرام" to "instagram", "انستا" to "instagram",
+            "تيليجرام" to "telegram", "تليجرام" to "telegram", "تلجرام" to "telegram",
+            "تليقرام" to "telegram", "تلغرام" to "telegram",
+            "جيميل" to "gmail", "بريد" to "gmail", "ايميل" to "gmail",
+            "امازون" to "amazon", "أمازون" to "amazon",
+            "تيك توك" to "tiktok", "تيكتوك" to "tiktok",
+            "سناب شات" to "snapchat", "سناب" to "snapchat",
+            "تويتر" to "twitter", "نتفليكس" to "netflix", "سبوتيفاي" to "spotify",
+            "الكاميرا" to "camera", "كاميرا" to "camera",
+            "الصور" to "photos", "صور" to "photos", "المعرض" to "gallery",
+            "الخرائط" to "maps", "خرايط" to "maps", "خرائط" to "maps",
+            "الملفات" to "files", "ملفات" to "files",
+            "الإعدادات" to "settings", "الاعدادات" to "settings", "اعدادات" to "settings",
+            "الهاتف" to "phone", "اتصال" to "phone", "الرسائل" to "messages",
+            "رسايل" to "messages", "جهات الاتصال" to "contacts", "الاسماء" to "contacts",
+            "الساعة" to "clock", "المنبه" to "clock", "الحاسبة" to "calculator",
+            "الة حاسبة" to "calculator", "المتجر" to "play store", "بلاي ستور" to "play store",
+            "الموسيقى" to "music", "موسيقى" to "music"
         )
-        val searchTerms = listOf(q) + listOfNotNull(aliases[q]) +
-            q.split(" ").mapNotNull { aliases[it] } +
-            q.split(" ").filter { it.length > 2 }
-        fun matches(label: String): Boolean {
-            val n = norm(label)
-            return searchTerms.any { term -> n == term || n.contains(term) }
+        val terms = linkedSetOf<String>()
+        terms.add(q)
+        aliases[q]?.let { terms.add(it) }
+        q.split(" ").forEach { word -> aliases[word]?.let { terms.add(it) } }
+        // تحويل صوتي تقريبي: تلجرام -> tlgram قريبة من telegram بمسافة صغيرة.
+        val latin = arabicToLatin(q)
+        if (latin.isNotBlank() && latin != compact(q)) terms.add(latin)
+        // درجة كل تطبيق: أفضل قرب لأي مصطلح مع اسمه أو آخر جزء من حزمته.
+        val scored = apps.map { (pkg, label) ->
+            val packageTail = pkg.substringAfterLast('.')
+            val score = terms.maxOf { term ->
+                maxOf(closeness(term, label), closeness(term, packageTail))
+            }
+            Triple(pkg, label, score)
+        }.filter { it.third >= 62 }.sortedByDescending { it.third }
+        if (scored.isEmpty())
+            return false to "ملقيتش تطبيق قريب من «$query» على التليفون. اكتب اسمه بطريقة تانية؟"
+        val best = scored.first()
+        val second = scored.getOrNull(1)
+        if (second != null && best.third < 88 && second.third >= best.third - 4 &&
+            second.second != best.second
+        ) {
+            return false to "لقيت أكتر من تطبيق قريب من «$query»: " +
+                scored.take(4).joinToString("، ") { it.second } +
+                ". أي واحد تقصد أفتحه؟"
         }
-        val exact = apps.filter { norm(it.second) == q }
-        val partial = apps.filter { matches(it.second) }
-        val candidates = when {
-            exact.size == 1 -> exact
-            exact.size > 1 -> exact
-            partial.isNotEmpty() -> partial.sortedBy { it.second.length }
-            else -> emptyList()
-        }
-        if (candidates.isEmpty()) return false to "لم أعثر على تطبيق مثبت يطابق «$query» على الهاتف."
-        if (candidates.size > 1 && exact.size != 1 && partial.size > 1 &&
-            norm(candidates[0].second).length == norm(candidates[1].second).length) {
-            return false to "وجدت أكثر من تطبيق قريب من «$query»: " +
-                candidates.take(5).joinToString("، ") { it.second } + ". أي واحد تقصد أن أفتحه؟"
-        }
-        val (pkg, label) = candidates.first()
-        return if (openApp(pkg)) true to "تم فتح $label." else false to "تعذّر فتح $label."
+        return if (openApp(best.first)) true to "تم فتح ${best.second}."
+        else false to "تعذّر فتح ${best.second}."
     }
 
     override fun tapAt(x: Float, y: Float): Boolean {
@@ -356,12 +433,10 @@ fun executeGuardedStep(
                 if (!opened) return AgentExecutionOutcome.FailedImmediately(openMessage)
                 Thread.sleep(1800)
                 val typed = actionBridge.typeIntoFirstEditable(searchText)
-                val screen = actionBridge.readScreenTexts().take(12)
                 return if (typed) {
+                    // رد بسيط بلا تفريغ تقني لعناصر الشاشة.
                     AgentExecutionOutcome.CompletedImmediately(
-                        "$openMessage وكتبت «$searchText» في خانة البحث." +
-                            if (screen.isNotEmpty()) "\nالظاهر على الشاشة الآن:\n" +
-                                screen.joinToString("\n• ", prefix = "• ") else ""
+                        "$openMessage وكتبت «$searchText» في خانة البحث."
                     )
                 } else {
                     AgentExecutionOutcome.FailedImmediately(

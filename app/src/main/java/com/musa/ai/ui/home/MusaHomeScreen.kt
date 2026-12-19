@@ -191,6 +191,7 @@ fun MusaHomeScreen(
     onRemoveAttachment: (String) -> Unit = {},
     onAttachImageClick: (() -> Unit)? = null,
     onAttachFileClick: (() -> Unit)? = null,
+    onStopGeneration: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = rememberHomeColors(uiState.appearanceMode)
@@ -467,6 +468,8 @@ fun MusaHomeScreen(
                                 SimpleArabicCopy.INPUT_PLACEHOLDER_CHAT
                             },
                             enabled = !uiState.isThinking,
+                            isGenerating = uiState.isThinking,
+                            onStopGeneration = onStopGeneration,
                             isAgentModeEnabled = uiState.isAgentModeEnabled,
                             onOpenModelPicker = { showAttachMenu = true },
                             onMicClick = onMicClick,
@@ -955,6 +958,8 @@ private fun CleanMessageComposer(
     onValueChange: (String) -> Unit,
     placeholder: String,
     enabled: Boolean,
+    isGenerating: Boolean = false,
+    onStopGeneration: () -> Unit = {},
     isAgentModeEnabled: Boolean,
     onOpenModelPicker: () -> Unit,
     onMicClick: () -> Unit,
@@ -1061,8 +1066,29 @@ private fun CleanMessageComposer(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            // زر وضع الدردشة الصوتية، ويتحول لزر إرسال عند الكتابة
-            if (canSend) {
+            // أثناء التوليد: زر إيقاف حقيقي يصل للمحرك، لا انتظار صامت.
+            // وإلا زر الدردشة الصوتية، ويتحول لزر إرسال عند الكتابة.
+            if (isGenerating) {
+                Surface(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onStopGeneration)
+                        .semantics { contentDescription = "إيقاف الرد" }
+                        .testTag("musa-stop-btn"),
+                    shape = CircleShape,
+                    color = colors.danger
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color.White)
+                        )
+                    }
+                }
+            } else if (canSend) {
                 Surface(
                     modifier = Modifier
                         .size(36.dp)
@@ -1707,21 +1733,13 @@ private fun ChatBubbleRow(
             border = BorderStroke(
                 width = 0.65.dp,
                 color = when {
-                    message.isAgentTask -> colors.warning.copy(alpha = 0.50f)
                     message.isFromUser -> colors.accent.copy(alpha = 0.25f)
                     else -> colors.border
                 }
             )
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (message.isAgentTask) {
-                    Text(
-                        text = SimpleArabicCopy.AGENT_MODE_LABEL,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (message.isFromUser) Color.White.copy(alpha = 0.90f) else colors.warning
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                }
+                // لا عنوان «وضع الوكيل» داخل الفقاعة: المحادثة والمهمة مكان واحد.
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyMedium,

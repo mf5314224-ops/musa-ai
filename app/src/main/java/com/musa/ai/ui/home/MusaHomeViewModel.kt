@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 sealed interface HomeActiveOverlay {
@@ -206,7 +207,8 @@ class MusaHomeViewModel(
             it.copy(
                 activeConversationId = conversationId,
                 messages = updatedMessages,
-                isThinking = !stateSnapshot.isAgentModeEnabled
+                // مؤشر الانتظار يعمل للمهمة أيضًا حتى يظهر زر الإيقاف.
+                isThinking = true
             )
         }
         persistCurrentConversation(
@@ -248,12 +250,27 @@ class MusaHomeViewModel(
         val current = _homeUiState.value
         val deviceActionsToolEnabled = current.toolOptions
             .firstOrNull { it.id == "device_actions" }?.isEnabled ?: true
-        val outcome = agentExecutor.planTask(
-            taskId = taskId,
-            commandText = commandText,
-            isPhoneControlEnabled = current.isPhoneControlEnabled && deviceActionsToolEnabled,
-            controlLevel = current.phoneControlLevel
-        )
+        // التنفيذ على خيط خلفي: فيه انتظار بين الخطوات، وكان يجمّد
+        // الواجهة كلها لو عمل على الخيط الرئيسي.
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                agentExecutor.planTask(
+                    taskId = taskId,
+                    commandText = commandText,
+                    isPhoneControlEnabled = current.isPhoneControlEnabled && deviceActionsToolEnabled,
+                    controlLevel = current.phoneControlLevel
+                )
+            }
+            applyAgentOutcome(conversationId, taskId, commandText, outcome)
+        }
+    }
+
+    private fun applyAgentOutcome(
+        conversationId: String,
+        taskId: String,
+        commandText: String,
+        outcome: AgentExecutionOutcome
+    ) {
 
         when (outcome) {
             is AgentExecutionOutcome.BlockedByControlSetting -> {
