@@ -1,0 +1,168 @@
+package com.musa.ai.generation
+
+import com.musa.ai.ConversationMode
+import com.musa.ai.GenerationUpdate
+import com.musa.ai.LlmEngineRepository
+import com.musa.ai.ModelInfo
+import com.musa.ai.cloud.CloudCallOutcome
+import com.musa.ai.cloud.CloudModelClient
+import com.musa.ai.cloud.StoppableCloudClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * عقد التوليد الموحد (مرحلة الهندسة 2026-12-19).
+ *
+ * قبل هذا العقد كان للمحلي عقد ([GenerationUpdate]) وللسحابي عقد آخر
+ * ([CloudCallOutcome])، والواجهة تلحمهما بمهلها الخاصة — فكانت مهلة
+ * الشاشة تقتل الرد والخطأ معًا. الآن كل توليد، محليًا كان أو سحابيًا،
+ * يمر بنفس الأحداث وبنفس هوية الطلب، والإيقاف صريح عبر [GenerationEngine.requestStop].
+ */
+sealed interface GenerationEvent {
+    val requestId: Long
+
+    data class Started(override val requestId: Long) : GenerationEvent
+    data class Token(override val requestId: Long, val fullText: String) : GenerationEvent
+    data class Thinking(override val requestId: Long, val active: Boolean) : GenerationEvent
+    data class Done(override val requestId: Long, val finalText: String) : GenerationEvent
+
+    /** [reasonAr] سبب عربي واضح يصل للمستخدم كما هو، لا صمت ولا «تم الإيقاف» غامض. */
+    data class Failed(override val requestId: Long, val reasonAr: String) : GenerationEvent
+    data class Stopped(override val requestId: Long) : GenerationEvent
+}
+
+/** طلب توليد واحد بهوية ثابتة من البدء حتى النهاية. */
+data class GenerationRequest(
+    val requestId: Long,
+    val prompt: String,
+    val history: List<Pair<String, String>> = emptyList()
+)
+
+interface GenerationEngine {
+    fun events(request: GenerationRequest): Flow<GenerationEvent>
+
+    /** إيقاف فوري يصل للمحرك نفسه، لا إلغاء coroutine فقط. */
+    fun requestStop(requestId: Long)
+}
+
+/**
+ * مالك دورة حياة الدور الواحد: هوية طلب متزايدة، ونهاية واحدة.
+ *
+ * القاعدة التي تحل التعليق: مهلة طلب سابق أو رد متأخر أو إيقاف قديم
+ * لا يستطيع لمس طلب لاحق، لأن كل نهاية تُفحص ضد الهوية الحالية،
+ * و[finish] يرجع true مرة واحدة فقط لصاحب الطلب الحالي — وهو الموضع
+ * الوحيد الذي يصفّر isGenerating في مسار الإرسال.
+ */
+class GenerationTurnOwner {
+    private val nextId = AtomicLong(0L)
+    private val activeId = AtomicLong(0L)
+
+    /** يبدأ دورًا جديدًا ويرجع هويته. أي دور سابق يصبح قديمًا فورًا. */
+    fun begin(): Long {
+        val id = nextId.incrementAndGet()
+        activeId.set(id)
+        return id
+    }
+
+    fun isCurrent(requestId: Long): Boolean =
+        requestId != 0L && activeId.get() == requestId
+
+    fun currentId(): Long = activeId.get()
+
+    /**
+     * نهاية الدور: true فقط إن كان [requestId] هو الحالي، وعندها
+     * يُخلى مكانه. نهاية متأخرة لطلب قديم ترجع false ولا تلمس الحالي.
+     */
+    fun finish(requestId: Long): Boolean =
+        requestId != 0L && activeId.compareAndSet(requestId, 0L)
+
+    /** إبطال الدور الحالي عند إيقاف المستخدم؛ يرجع هويته أو 0 إن لم يوجد. */
+    fun invalidateCurrent(): Long = activeId.getAndSet(0L)
+}
+
+/** محرك محلي عبر عقد موحد: يترجم [GenerationUpdate] إلى [GenerationEvent]. */
+class LocalGenerationEngine(
+    private val repository: LlmEngineRepository,
+    private val model: ModelInfo,
+    private val thinkingEnabled: Boolean,
+    private val mode: ConversationMode = ConversationMode.CHAT
+) : GenerationEngine {
+
+    override fun events(request: GenerationRequest): Flow<GenerationEvent> = flow {
+        emit(GenerationEvent.Started(request.requestId))
+        var lastText = ""
+        try {
+            repository.generateFlow(model, request.prompt, thinkingEnabled, mode)
+                .collect { update ->
+                    when (update) {
+                        is GenerationUpdate.Token -> {
+                            if (update.fullText.isNotBlank()) lastText = update.fullText
+                            emit(GenerationEvent.Token(request.requestId, update.fullText))
+                        }
+                        is GenerationUpdate.ThinkingActive ->
+                            emit(GenerationEvent.Thinking(request.requestId, update.active))
+                        is GenerationUpdate.Done ->
+                            emit(
+                                GenerationEvent.Done(
+                                    request.requestId,
+                                    update.finalText.ifBlank { lastText }
+                                )
+                            )
+                    }
+                }
+        } catch (e: CancellationException) {
+            emit(GenerationEvent.Stopped(request.requestId))
+            throw e
+        } catch (e: Throwable) {
+            emit(
+                GenerationEvent.Failed(
+                    request.requestId,
+                    "تعذّر توليد الرد على الهاتف: ${e.message ?: "خطأ غير معروف"}"
+                )
+            )
+        }
+    }
+
+    override fun requestStop(requestId: Long) {
+        repository.requestStop()
+    }
+}
+
+/** محرك سحابي عبر نفس العقد: الرد كامل مرة واحدة أو سبب خطأ واضح. */
+class CloudGenerationEngine(
+    private val client: CloudModelClient,
+    private val apiKey: String,
+    private val modelId: String
+) : GenerationEngine {
+
+    @Volatile
+    private var stoppedRequestId: Long = 0L
+
+    override fun events(request: GenerationRequest): Flow<GenerationEvent> = flow {
+        emit(GenerationEvent.Started(request.requestId))
+        val outcome = try {
+            client.generate(apiKey, modelId, request.prompt, request.history)
+        } catch (e: CancellationException) {
+            emit(GenerationEvent.Stopped(request.requestId))
+            throw e
+        }
+        if (stoppedRequestId == request.requestId) {
+            emit(GenerationEvent.Stopped(request.requestId))
+            return@flow
+        }
+        when (outcome) {
+            is CloudCallOutcome.Success ->
+                emit(GenerationEvent.Done(request.requestId, outcome.text))
+            is CloudCallOutcome.Failure ->
+                emit(GenerationEvent.Failed(request.requestId, outcome.error.userMessage))
+        }
+    }
+
+    override fun requestStop(requestId: Long) {
+        stoppedRequestId = requestId
+        // قطع المقبس فعليًا إن كان العميل يدعم الإيقاف الأصلي.
+        (client as? StoppableCloudClient)?.requestStop()
+    }
+}
