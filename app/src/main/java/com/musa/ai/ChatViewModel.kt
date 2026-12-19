@@ -40,6 +40,12 @@ import com.musa.ai.cloud.CloudModels
 import com.musa.ai.cloud.CloudProvider
 import com.musa.ai.cloud.GeminiCloudModelClient
 import com.musa.ai.cloud.OpenAiCompatibleCloudClient
+import com.musa.ai.cloud.StoppableCloudClient
+import com.musa.ai.agent.CloudPlanner
+import com.musa.ai.agent.LocalPlanExecutor
+import com.musa.ai.agent.PlanStep
+import com.musa.ai.generation.GenerationTurnOwner
+import com.musa.ai.ui.home.RealAgentActionBridge
 import com.musa.ai.data.AgentLedger
 import com.musa.ai.data.ChatHistoryStore
 import com.musa.ai.memory.ChecklistUiItem
@@ -260,6 +266,41 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     private var cloudJob: Job? = null
     private var generationJob: Job? = null
+
+    /**
+     * مالك دور التوليد (عقد موحد 2026-12-19): هوية لكل طلب، ونهاية
+     * واحدة تصفّر isGenerating. مهلة أو رد متأخر لطلب قديم لا يلمس
+     * طلبًا لاحقًا أبدًا.
+     */
+    private val turnOwner = GenerationTurnOwner()
+    private var watchdogJob: Job? = null
+
+    /** خطوات خطة متوقفة عند خطوة خطيرة بانتظار موافقة صريحة. */
+    private var pendingPlanSteps: List<PlanStep> = emptyList()
+
+    fun hasPendingPlanApproval(): Boolean = pendingPlanSteps.isNotEmpty()
+
+    /**
+     * النهاية الوحيدة لدور الإرسال: تصفّر isGenerating فقط إن كان
+     * [requestId] ما زال الحالي. تُستدعى من invokeOnCompletion لعمل
+     * الدور (finally فعلي) ومن المسارات المتزامنة بلا عمل.
+     */
+    private fun finishTurn(requestId: Long) {
+        if (turnOwner.finish(requestId)) {
+            watchdogJob?.cancel()
+            _ui.update { it.copy(isGenerating = false) }
+        }
+    }
+
+    /** ربط نهاية الدور باكتمال عمله مهما كانت طريقة انتهائه. */
+    private fun attachTurnCompletion(requestId: Long) {
+        val job = cloudJob ?: generationJob
+        if (job == null) {
+            finishTurn(requestId)
+        } else {
+            job.invokeOnCompletion { finishTurn(requestId) }
+        }
+    }
     /** C-047 — the in-flight model download, so the UI can cancel it. */
     private var downloadJob: Job? = null
     /** Background model warm-up (preload) job; never blocks the UI. */
@@ -667,10 +708,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemePreset(p: MusaThemePreset) { prefs.edit().putString("theme_preset", p.name).apply(); _ui.update { it.copy(themePreset = p) } }
     fun setControlTier(tier: PhoneControlTier) { prefs.edit().putString("control_tier", tier.name).apply(); _ui.update { it.copy(controlTier = tier) } }
     fun removeQueued(id: Long) { _ui.update { it.copy(queuedMessages = it.queuedMessages.filterNot { q -> q.id == id }) } }
-    /** Instant stop: cancel in-flight generation; queued messages stay. */
+    /**
+     * إيقاف حقيقي فوري: يصل للمحرك المحلي خارج قفله (cancelProcess)
+     * ويقطع مقبس السحابة، ثم يلغي الأعمال ويبطل هوية الدور حتى لا
+     * يلمس رد متأخر دورًا لاحقًا. الرسائل المنتظرة تبقى.
+     */
     fun interruptGeneration() {
+        turnOwner.invalidateCurrent()
+        watchdogJob?.cancel()
+        repository.requestStop()
+        (cloudClient as? StoppableCloudClient)?.requestStop()
+        openAiCloudClient.requestStop()
         cloudJob?.cancel(); generationJob?.cancel()
-        _ui.update { s -> s.copy(isGenerating = false, messages = s.messages.map { if (it.isStreaming) it.copy(isStreaming = false, text = it.text.ifBlank { "— تم الإيقاف" }) else it }) }
+        _ui.update { s -> s.copy(isGenerating = false, messages = s.messages.map { if (it.isStreaming) it.copy(isStreaming = false, isThinking = false, text = it.text.ifBlank { "— تم الإيقاف" }) else it }) }
     }
     fun sendQueuedNow(id: Long) {
         val item = _ui.value.queuedMessages.firstOrNull { it.id == id } ?: return
@@ -1050,7 +1100,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Open a saved conversation from the drawer history. */
     fun openConversation(id: String) {
         if (id == currentConversationId) return
-        cloudJob?.cancel(); generationJob?.cancel()
+        interruptGeneration()
         viewModelScope.launch {
             try {
                 val rows = chatHistory.observeMessages(id).first()
@@ -1072,8 +1122,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // the user already left. The new session itself is
         // mutex-guarded and waits for the cancelled generation to
         // release the lock.
-        cloudJob?.cancel()
-        generationJob?.cancel()
+        interruptGeneration()
+        pendingPlanSteps = emptyList()
         currentConversationId = UUID.randomUUID().toString()
         viewModelScope.launch { repository.newSession() }
         _ui.update { it.copy(messages = emptyList()) }
@@ -1190,10 +1240,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         val prevMessages = state.messages
         val userMsg = ChatMessage(id = nextId++, role = Role.USER, text = prompt)
+        // هوية طلب لهذا الدور وحده؛ أعمال الدور السابق لا تُقرأ بالخطأ.
+        val requestId = turnOwner.begin()
+        cloudJob = null
+        generationJob = null
         _ui.update { it.copy(messages = it.messages + userMsg, input = "", isGenerating = true) }
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(150_000L)
-            if (_ui.value.isGenerating) {
+        // مهلة واجهة أطول دائمًا من أسوأ حالة للعميل (سحابي: محاولتان
+        // × (12s اتصال + 35s قراءة) = 94s، فالمهلة 120s؛ محلي: مراقب
+        // الصمت في المحرك هو الحارس، والمهلة هنا سقف أخير 240s).
+        // تُفحص ضد هوية الطلب: مهلة دور قديم لا تقتل دورًا لاحقًا.
+        watchdogJob?.cancel()
+        watchdogJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(if (state.cloudEnabled) 120_000L else 240_000L)
+            if (turnOwner.isCurrent(requestId)) {
                 interruptGeneration()
                 _ui.update { it.copy(engineError = "انتهت مهلة الانتظار دون وصول رد. أعد المحاولة.") }
             }
@@ -1260,6 +1319,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // culprit — the code never lets it replace a chat answer.
             // The refusal source is still open; the GenerationTrace +
             // the A/B/C/D device test will settle it.)
+            if (!turnOwner.isCurrent(requestId)) return@launch
+            try {
             val intent = planner.classifyTurn(prompt)
             trace.plannerOutput = "IntentRouter: $intent"
             when (intent) {
@@ -1279,10 +1340,158 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     trace.plannerOutput = "IntentRouter: $intent; plan: " + traceText(
                         plan.subgoals.joinToString("; ") { "${it.id}:${it.description}" }
                     )
-                    runAgentTask(prompt, fixedPlan = plan, tipsNote = tipsNote, trace = trace)
+                    runAgentTask(prompt, fixedPlan = plan, tipsNote = tipsNote, trace = trace, requestId = requestId)
+                }
+            }
+            } finally {
+                // finally الدور: نهاية عمله (نجاح/خطأ/إلغاء) هي وحدها
+                // ما يصفّر isGenerating، وبفحص الهوية.
+                attachTurnCompletion(requestId)
+            }
+        }
+    }
+
+
+    /**
+     * مهمة هاتف معقدة (2026-12-19): المخ يخطط مرة (سحابي إن كان
+     * مختارًا وبمفتاح، وإلا النموذج المحلي)، والتنفيذ محلي خطوة
+     * خطوة مع تحقق بعد كل خطوة، وسؤال عند النقص أو الخطر، وإعادة
+     * تخطيط واحدة عند فشل التحقق. الرد عربي بسيط بلا كلام تقني.
+     */
+    fun runCloudPlannedTask(goal: String, bridge: RealAgentActionBridge) {
+        if (_ui.value.isGenerating) return
+        runPlanJob(goal) { executePlannedTask(goal, bridge, replansLeft = 1) }
+    }
+
+    /** استكمال خطة متوقفة عند خطوة خطيرة بعد موافقة صريحة. */
+    fun continuePendingPlan(bridge: RealAgentActionBridge) {
+        val steps = pendingPlanSteps
+        if (steps.isEmpty() || _ui.value.isGenerating) return
+        pendingPlanSteps = emptyList()
+        runPlanJob("كمل") {
+            val result = withContext(Dispatchers.IO) {
+                LocalPlanExecutor(bridge).executePlan(steps, approvedDangerous = true)
+            }
+            if (result.awaitingApproval) pendingPlanSteps = result.remainingSteps
+            result.text
+        }
+    }
+
+    /** إلغاء خطة متوقفة عند رفض المستخدم. */
+    fun cancelPendingPlan() {
+        pendingPlanSteps = emptyList()
+    }
+
+    private fun runPlanJob(userText: String, block: suspend () -> String) {
+        val requestId = turnOwner.begin()
+        cloudJob = null
+        generationJob = null
+        val userMsg = ChatMessage(id = nextId++, role = Role.USER, text = userText)
+        val modelMsg = ChatMessage(
+            id = nextId++, role = Role.MODEL, text = "",
+            isStreaming = true, source = Source.ON_DEVICE
+        )
+        _ui.update {
+            it.copy(messages = it.messages + userMsg + modelMsg, input = "", isGenerating = true)
+        }
+        generationJob = viewModelScope.launch {
+            try {
+                val text = block()
+                if (turnOwner.isCurrent(requestId)) {
+                    _ui.update { s ->
+                        s.copy(messages = s.messages.map {
+                            if (it.id == modelMsg.id) {
+                                it.copy(text = text, isStreaming = false, hasVisibleContent = true)
+                            } else it
+                        })
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (turnOwner.isCurrent(requestId)) {
+                    _ui.update { s ->
+                        s.copy(messages = s.messages.map {
+                            if (it.id == modelMsg.id) {
+                                it.copy(
+                                    text = "معرفتش أكمل المهمة. جرّب تاني أو وضحها أكتر.",
+                                    isStreaming = false,
+                                    hasVisibleContent = true
+                                )
+                            } else it
+                        })
+                    }
                 }
             }
         }
+        attachTurnCompletion(requestId)
+    }
+
+    private suspend fun executePlannedTask(
+        goal: String,
+        bridge: RealAgentActionBridge,
+        replansLeft: Int
+    ): String {
+        val screen = withContext(Dispatchers.IO) { bridge.readScreenTexts() }
+        val planText = planTaskText(goal, screen)
+        if (planText.isFailure) {
+            return planText.exceptionOrNull()?.message
+                ?: "مش قادر أخطط للمهمة دي دلوقتي. جرّب تاني."
+        }
+        val steps = CloudPlanner.parse(planText.getOrThrow())
+        if (!CloudPlanner.hasRealSteps(steps)) {
+            return "مش فاهم المهمة كفاية عشان أنفذها صح. وضحلي عاوز إيه بالظبط؟"
+        }
+        val result = withContext(Dispatchers.IO) {
+            LocalPlanExecutor(bridge).executePlan(steps)
+        }
+        if (result.awaitingApproval) {
+            pendingPlanSteps = result.remainingSteps
+            return result.text
+        }
+        if (result.verificationFailed && replansLeft > 0) {
+            // تصحيح ذاتي مرة واحدة: خطة جديدة من الشاشة الحالية.
+            val retry = executePlannedTask(
+                goal + " (محاولة تانية: الخطوة اللي فاتت منجحتش، بص على الشاشة الحالية وكمل من مكانك)",
+                bridge,
+                replansLeft - 1
+            )
+            return result.text + "\nحاولت بطريقة تانية:\n" + retry
+        }
+        return result.text
+    }
+
+    /** نص الخطة من المخ المختار فعلًا: سحابي بمفتاحه أو محلي، بلا تبديل صامت. */
+    private suspend fun planTaskText(goal: String, screen: List<String>): Result<String> {
+        val state = _ui.value
+        val prompt = CloudPlanner.systemPrompt() + "\n\n" + CloudPlanner.userPrompt(goal, screen)
+        if (state.cloudEnabled) {
+            val modelId = state.selectedCloudModelId
+            val providerKey = when (CloudModels.byId(modelId)?.provider) {
+                CloudProvider.OPENROUTER -> state.openRouterKey
+                CloudProvider.GROQ -> state.groqKey
+                else -> state.geminiKey
+            }
+            if (providerKey.isBlank()) {
+                return Result.failure(
+                    IllegalStateException(
+                        CloudModels.missingKeyMessage(
+                            CloudModels.byId(modelId)?.provider ?: CloudProvider.GEMINI
+                        )
+                    )
+                )
+            }
+            val client = if (CloudModels.byId(modelId)?.provider == CloudProvider.GEMINI ||
+                CloudModels.byId(modelId) == null
+            ) cloudClient else openAiCloudClient
+            return when (val outcome = client.generate(providerKey, modelId, prompt, emptyList())) {
+                is CloudCallOutcome.Success -> Result.success(outcome.text)
+                is CloudCallOutcome.Failure ->
+                    Result.failure(IllegalStateException(outcome.error.userMessage))
+            }
+        }
+        // محلي: نفس النموذج المختار يخطط، ولو مش محمّل يظهر السبب.
+        return generateFullText(prompt, thinking = false)
     }
 
     /**
@@ -1426,8 +1635,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         fixedPlan: AgentPlan? = null,
         tipsNote: List<String> = emptyList(),
         onFinished: ((AgentRunResult) -> Unit)? = null,
-        trace: TurnTrace? = null
+        trace: TurnTrace? = null,
+        requestId: Long = 0L
     ) {
+        // مسار مستقل (ماكرو): دور خاص به حتى لا يعلق isGenerating.
+        val ownRequestId = if (requestId == 0L) turnOwner.begin() else requestId
         val agentMsg = ChatMessage(
             id = nextId++, role = Role.MODEL, text = "جارٍ تنفيذ المهمة…",
             isStreaming = true, source = Source.ON_DEVICE
@@ -1521,7 +1733,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                         it.copy(text = finalText, isStreaming = false, hasVisibleContent = finalText.isNotEmpty())
                                     } else it
                                 },
-                                isGenerating = false,
                                 lastCompletedRunId = if (result.completed) {
                                     result.runId
                                 } else {
@@ -1568,9 +1779,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             },
             workingMemory = workingMemory
         )
-        viewModelScope.launch {
+        generationJob = viewModelScope.launch {
             runner.run(goal, startRoute, fixedPlan = effectivePlan)
         }
+        if (requestId == 0L) attachTurnCompletion(ownRequestId)
     }
 
     private fun updateAgentMessage(id: Long, text: String) {
@@ -1796,7 +2008,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _ui.update { s ->
                     s.copy(
                         messages = s.messages.map { if (it.id == modelMsg.id) done else it },
-                        isGenerating = false
                     )
                 }
                 viewModelScope.launch {
@@ -1840,7 +2051,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     val elapsed = System.currentTimeMillis() - started
                     val text = redactor.inspectResponse(acc, mapping)
                     val done = modelMsg.copy(text = text, isStreaming = false, stats = GenStats(elapsed, text.length), hasVisibleContent = true)
-                    _ui.update { s -> s.copy(messages = s.messages.map { if (it.id == modelMsg.id) done else it }, isGenerating = false) }
+                    _ui.update { s -> s.copy(messages = s.messages.map { if (it.id == modelMsg.id) done else it }) }
                     viewModelScope.launch { try { chatHistory.completeAssistantMessage(modelMsg.id, done.text, statsElapsedMs = elapsed, statsChars = text.length) } catch (e: Exception) {} }
                     trace?.cloudElapsedMs = elapsed; trace?.cloudAttempts = 1
                     CloudLatencyLog.record(modelId, elapsed, 1); metricsStore.recordFirstResponseLatency(elapsed)
@@ -1878,7 +2089,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     _ui.update { s ->
                         s.copy(
                             messages = s.messages.map { if (it.id == modelMsg.id) done else it },
-                            isGenerating = false
                         )
                     }
                     // Fix 1 — complete the persisted row (with stats).
@@ -1917,7 +2127,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     _ui.update { s ->
                         s.copy(
                             messages = s.messages.map { if (it.id == modelMsg.id) done else it },
-                            isGenerating = false
                         )
                     }
                     viewModelScope.launch {
@@ -1950,7 +2159,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 id = nextId++, role = Role.MODEL,
                 text = "النموذج «${model.displayName}» غير محمّل بعد. حمّله أولاً من شاشة النماذج (زر التحميل)."
             )
-            _ui.update { it.copy(messages = it.messages + msg, isGenerating = false) }
+            _ui.update { it.copy(messages = it.messages + msg) }
             viewModelScope.launch {
                 try {
                     chatHistory.saveAssistantCompleted(msg.id, currentConversationId, msg.text, "ON_DEVICE")
@@ -2014,7 +2223,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 trace?.errorType = e.javaClass.simpleName
                 trace?.finishTimeMs = System.currentTimeMillis()
                 trace?.let { GenerationTraceLog.add(it.toTrace()) }
-                _ui.update { it.copy(isGenerating = false) }
             }
         }
     }
@@ -2146,7 +2354,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         attempt++
                         continue
                     }
-                    val fallback = "لم يصل رد واضح. جرّب إعادة المحاولة."
+                    val fallback = if (outcome.reason == "THINKING_OVERFLOW") {
+                        "النموذج المحلي مردش في الوقت المناسب فوقفناه عشان التليفون ميهنجش. جرّب تاني أو اختار نموذج أصغر أو سحابي."
+                    } else {
+                        "لم يصل رد واضح. جرّب إعادة المحاولة."
+                    }
                     finishModelMessage(modelMsg.id, fallback, null, isError = false)
                     trace?.displayedFinalOutput = traceText(fallback)
                     // C-034 — the attempt that produced this outcome
@@ -2209,7 +2421,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     } else it
                 },
-                isGenerating = false,
                 engineState = if (isError) EngineState.ERROR else s.engineState,
                 engineError = if (isError) error else s.engineError
             )

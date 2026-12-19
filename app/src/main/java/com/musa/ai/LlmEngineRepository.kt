@@ -76,6 +76,9 @@ class LlmEngineRepository(
 
     fun isLoaded(modelId: String): Boolean = engine.isLoaded(modelId)
 
+    /** إيقاف أصلي فوري يصل للمحرك خارج قفله (زر الإيقاف/المهلة). */
+    fun requestStop() = engine.requestStop()
+
     /**
      * Load [model], trying backends in order until one works.
      * AUTO_GPU tries GPU → NPU → CPU; CPU_ONLY tries CPU directly.
@@ -139,16 +142,18 @@ class LlmEngineRepository(
         // The final flush token (thinkParser.finish()) is emitted just
         // before Done; capture it so Done always carries the final text.
         var lastText = ""
+        var completed = false
         engine.generateStreaming(
             model = model,
             prompt = prompt,
             thinkingEnabled = thinkingEnabled,
             onToken = { lastText = it; trySend(GenerationUpdate.Token(it)) },
             onDone = {
+                completed = true
                 trySend(GenerationUpdate.Done(it, lastText))
                 close()
             },
-            onError = { close(it) },
+            onError = { completed = true; close(it) },
             mode = mode,
             generationConfig = generationConfig,
             // C-038 — thinking-phase signal, forwarded as a flow
@@ -156,7 +161,8 @@ class LlmEngineRepository(
             // from its Default-dispatcher coroutines).
             onThinkingChanged = { active -> trySend(GenerationUpdate.ThinkingActive(active)) }
         )
-        awaitClose()
+        // إلغاء الجامع قبل الاكتمال = إيقاف أصلي فوري، لا انتظار صامت.
+        awaitClose { if (!completed) engine.requestStop() }
     }
 
     /**

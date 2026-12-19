@@ -263,7 +263,7 @@ fun MusaApp() {
     }
 
     val sendReal: (String) -> Unit = remember(vm, homeViewModel) {
-        { raw ->
+        send@{ raw ->
             val text = raw.trim()
             if (text.isNotEmpty()) {
                 val state = homeViewModel.homeUiState.value
@@ -275,7 +275,31 @@ fun MusaApp() {
                     "شغل لي", "افتح لي", "ابحث لي", "روح", "ادخل", "اضغط", "دوس", "مرر", "اسحب"
                 )
                 val looksLikePhoneTask = actionWords.any { text.startsWith(it) || text.contains(" " + it + " ") }
-                if (looksLikePhoneTask && state.isPhoneControlEnabled && deviceToolEnabled) {
+                // خطة متوقفة عند خطوة خطيرة: موافقة/رفض صريحان أولًا.
+                if (vm.hasPendingPlanApproval()) {
+                    val affirm = listOf("كمل", "ايوه", "أيوه", "ايوا", "نعم", "موافق", "تمام كمل", "أكمل", "اكمل")
+                    val refuse = listOf("لا", "لأ", "وقف", "الغي", "إلغاء", "مش موافق")
+                    when {
+                        affirm.any { text == it || text.startsWith(it + " ") } -> {
+                            vm.continuePendingPlan(AccessibilityRealAgentActionBridge(appContext))
+                            return@send
+                        }
+                        refuse.any { text == it || text.startsWith(it + " ") } -> {
+                            vm.cancelPendingPlan()
+                            homeViewModel.setStatusNotice("تمام، لغيت الخطوة ومتنفذتش.")
+                            return@send
+                        }
+                    }
+                }
+                // مهمة معقدة متعددة الخطوات: خطة من المخ المختار وتنفيذ
+                // محلي خطوة خطوة مع تحقق، لا كتابة الجملة كلها في بحث.
+                val complexMarkers = listOf(" ثم ", "وبعدين", "وبعد كده", "بعدين ")
+                val actionVerbCount = actionWords.count { text.contains(it) }
+                val isComplexTask = looksLikePhoneTask &&
+                    (complexMarkers.any { text.contains(it) } || actionVerbCount >= 3)
+                if (isComplexTask && state.isPhoneControlEnabled && deviceToolEnabled) {
+                    vm.runCloudPlannedTask(text, AccessibilityRealAgentActionBridge(appContext))
+                } else if (looksLikePhoneTask && state.isPhoneControlEnabled && deviceToolEnabled) {
                     if (!state.isAgentModeEnabled) homeViewModel.toggleAgentMode()
                     homeViewModel.sendMessage(text)
                 } else {
@@ -468,6 +492,7 @@ fun MusaApp() {
                                 }
                             },
                             onSendExternal = sendReal,
+                            onStopExternal = { vm.interruptGeneration() },
                             onNewChatExternal = { vm.newChat() },
                             onClearHistoryExternal = {
                                 homeViewModel.clearHistory()

@@ -207,6 +207,7 @@ class LlmEngine(private val context: Context) {
      * closed or dropped ([closeConversationLocked] /
      * [dropConversationLocked]).
      */
+    @Volatile
     private var conversationPoisoned: Boolean = false
 
     /**
@@ -288,6 +289,37 @@ class LlmEngine(private val context: Context) {
         private val cancelWaitDispatcher = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "musa-cancel-wait").apply { isDaemon = true }
         }.asCoroutineDispatcher()
+
+        /**
+         * خيط المحرك المخصص المعزول (2026-12-19): تحميل النموذج وبث
+         * التوليد يعملان هنا فقط، بأولوية منخفضة، بدل Dispatchers.Default
+         * المشترك مع بقية التطبيق — توليد 4B ثقيل لا ينافس الواجهة
+         * ولا يظهر كتهنيج عام، وطلب واحد فقط في أي لحظة.
+         */
+        val engineDispatcher = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "musa-litert-engine").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY + 2
+            }
+        }.asCoroutineDispatcher()
+    }
+
+    /**
+     * إيقاف أصلي فوري من خارج القفل (2026-12-19): زر الإيقاف والمهلة
+     * يستدعيان هذا مباشرة، فيصل cancelProcess() إلى حلقة الاستدلال
+     * الأصلية الآن، لا بعد فك إلغاء coroutine خلف conversationMutex.
+     * المحادثة تُعلَّم مسمومة فلا تُعاد أبدًا؛ الإغلاق الآمن يبقى
+     * مسؤولية F-1 waiter عند فك التوليد، أو تُترك بلا إغلاق إن علق
+     * الأصلي — لا إغلاق قسري تحت prefill حي أبدًا.
+     */
+    fun requestStop() {
+        val conv = conversation ?: return
+        conversationPoisoned = true
+        try {
+            conv.cancelProcess()
+        } catch (_: Throwable) {
+            // Best-effort native stop; poison flag above still applies.
+        }
     }
 
     /**
@@ -473,7 +505,7 @@ class LlmEngine(private val context: Context) {
 
     @OptIn(ExperimentalApi::class)
     suspend fun load(model: ModelInfo, backendChoice: BackendChoice): Result<Unit> =
-        withContext(Dispatchers.Default) {
+        withContext(engineDispatcher) {
             // C-038 — the whole load holds conversationMutex: no
             // generation can start (or be closed) halfway through
             // replacing the engine.
@@ -835,7 +867,7 @@ class LlmEngine(private val context: Context) {
             //  (Thinking ON or OFF) — see its KDoc below. Gemini
             //  Round 4 verified the silence timer works functionally.
             coroutineScope {
-                val streamDeferred = async(Dispatchers.Default) {
+                val streamDeferred = async(engineDispatcher) {
                     // Verdict 1 — penalty call site: the penalty config rides
                     // on the send, not on the conversation config.
                     val penalty = generationConfig.penaltyConfig()
@@ -999,13 +1031,21 @@ class LlmEngine(private val context: Context) {
                             streamDeferred.cancel()
                             break
                         }
-                        if (thinkingOn && !thinkingPhaseDone.get() &&
-                            ThinkingChannelBudget.silenceExceeded(lastActivityMs.get(), now)
-                        ) {
+                        // مراقب الصمت يعمل دائمًا (2026-12-19): كان مشروطًا
+                        // بـ Thinking وهو مطفأ افتراضيًا، فـ«اهلا» تعلّق بلا
+                        // كشف. الآن: 25s صمت مع التفكير، 45s بدونه (prefill
+                        // نموذج 4B قد يتأخر قبل أول قطعة)، وبغض النظر عن
+                        // بدء الرد المرئي — توقف القطع في المنتصف صمت أيضًا.
+                        val silenceLimitMs = if (thinkingOn) {
+                            ThinkingChannelBudget.SILENCE_TIMEOUT_MS
+                        } else {
+                            45_000L
+                        }
+                        if (now - lastActivityMs.get() > silenceLimitMs) {
                             silenceTimedOut = true
                             Log.d(
                                 "MusaChat",
-                                "C-038 silence watchdog: no chunk from any channel in 25s, cancelling stream"
+                                "silence watchdog: no chunk from any channel within limit, cancelling stream"
                             )
                             streamDeferred.cancel()
                             break
@@ -1129,6 +1169,18 @@ object GeminiCloudClient {
 
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
+    /** الاتصال الجاري، ليقطعه requestStop فعليًا عند إيقاف المستخدم. */
+    @Volatile
+    private var activeConnection: HttpURLConnection? = null
+
+    /** قطع المقبس الآن؛ إلغاء coroutine وحده لا يقطع قراءة حاجبة. */
+    fun requestStop() {
+        try {
+            activeConnection?.disconnect()
+        } catch (_: Throwable) {
+        }
+    }
+
     /**
      * C-038 — Gemini REST read timeout, 35 seconds (Gemini Round 4
      * final verdict on the code: the old 90s is lowered to
@@ -1196,29 +1248,45 @@ object GeminiCloudClient {
         history: List<Pair<String, String>>,
         model: String = DEFAULT_MODEL
     ): Result<String> = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
         try {
             val url = URL(
                 "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
             )
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 12_000
-            conn.readTimeout = READ_TIMEOUT_MS
-            conn.doOutput = true
-            conn.outputStream.use { it.write(buildRequestJson(prompt, history).toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            conn = url.openConnection() as HttpURLConnection
+            activeConnection = conn
+            val connection = conn
+            connection.requestMethod = "POST"
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.connectTimeout = 12_000
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.doOutput = true
+            connection.outputStream.use { it.write(buildRequestJson(prompt, history).toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.readText() ?: ""
-            conn.disconnect()
+            connection.disconnect()
             if (code !in 200..299) {
+                // سبب الخادم الحقيقي يصل للمستخدم بدل رسالة عامة صامتة،
+                // مع حذف أي ظهور للمفتاح من المقتطف احتياطًا.
+                val detail = body.replace(apiKey, "•••").take(200).trim()
                 return@withContext Result.failure(
-                    GeminiHttpException(code, "خطأ من Gemini (HTTP $code). تأكد من المفتاح والإنترنت.")
+                    GeminiHttpException(
+                        code,
+                        "خطأ من Gemini (HTTP $code)" +
+                            if (detail.isNotEmpty()) ": $detail" else ". تأكد من المفتاح والإنترنت."
+                    )
                 )
             }
             Result.success(parseReply(body))
+        } catch (e: CancellationException) {
+            // الإلغاء لا يُبتلع ولا يتحول لخطأ عادي يطلق إعادة محاولة.
+            activeConnection?.disconnect()
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            if (activeConnection === conn) activeConnection = null
         }
     }
 }
