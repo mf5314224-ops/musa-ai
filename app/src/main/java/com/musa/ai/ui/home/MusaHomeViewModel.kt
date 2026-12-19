@@ -10,6 +10,7 @@ import com.musa.ai.ui.settings.InMemorySettingsStore
 import com.musa.ai.ui.settings.LocalModelManager
 import com.musa.ai.ui.settings.MusaSettingsController
 import com.musa.ai.ui.settings.MusaSettingsStore
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,7 +65,10 @@ class MusaHomeViewModel(
     private val agentExecutor: AgentTaskExecutor =
         GuardedAgentTaskExecutor(actionBridge = AccessibilityRealAgentActionBridge(appContext)),
     private val voiceController: VoiceInteractionController? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    // تخطيط المهمة قد ينتظر بين الخطوات، فيبقى خارج الخيط الرئيسي في
+    // الإنتاج؛ حقنه يجعل الاختبارات حتمية بدل سباق مع خيط IO حقيقي.
+    private val agentDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val initialPrefs = workspaceStore.loadPreferences()
     private val initialConversations = workspaceStore.loadConversations()
@@ -253,7 +257,7 @@ class MusaHomeViewModel(
         // التنفيذ على خيط خلفي: فيه انتظار بين الخطوات، وكان يجمّد
         // الواجهة كلها لو عمل على الخيط الرئيسي.
         scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
+            val outcome = withContext(agentDispatcher) {
                 agentExecutor.planTask(
                     taskId = taskId,
                     commandText = commandText,
