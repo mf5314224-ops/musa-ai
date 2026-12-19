@@ -139,7 +139,8 @@ class CloudModelsTest {
 
     @Test
     fun classifyOtherCodesAreUnknown() {
-        assertEquals(CloudError.Unknown, classifyCloudFailure(400, null))
+        assertEquals(CloudError.InvalidModel, classifyCloudFailure(400, null))
+        assertEquals(CloudError.InvalidModel, classifyCloudFailure(404, null))
         assertEquals(CloudError.Unknown, classifyCloudFailure(418, null))
     }
 
