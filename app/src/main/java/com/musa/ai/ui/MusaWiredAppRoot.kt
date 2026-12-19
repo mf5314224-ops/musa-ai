@@ -54,6 +54,7 @@ fun MusaWiredAppRoot(
     externalCloudModels: List<com.musa.ai.ui.home.CloudModelEntry>? = null,
     onSetCloudKeyExternal: ((String, String) -> Unit)? = null,
     onSendExternal: ((String) -> Unit)? = null,
+    onStopExternal: (() -> Unit)? = null,
     onNewChatExternal: (() -> Unit)? = null,
     onClearHistoryExternal: (() -> Unit)? = null,
     onDownloadModelExternal: ((String) -> Unit)? = null,
@@ -216,6 +217,7 @@ fun MusaWiredAppRoot(
                 activeProjectName = extras.activeProject?.name,
                 pendingAttachments = extras.pendingAttachments,
                 onRemoveAttachment = { viewModel.removeAttachment(it) },
+                onStopGeneration = { onStopExternal?.invoke() },
                 onAttachImageClick = { imagePickerLauncher.launch("image/*") },
                 onAttachFileClick = { filePickerLauncher.launch(arrayOf("*/*")) },
                 modifier = modifier
