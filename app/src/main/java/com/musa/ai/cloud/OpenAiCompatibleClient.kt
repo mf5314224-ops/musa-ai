@@ -33,7 +33,9 @@ class OpenAiCompatibleCloudClient(
     ) -> Result<String> = { apiKey, prompt, history, model ->
         generateHttp(apiKey, prompt, history, model)
     }
-) : CloudModelClient {
+) : CloudModelClient, StoppableCloudClient {
+
+    override fun requestStop() = disconnectActive()
 
     override suspend fun generate(
         apiKey: String,
@@ -76,9 +78,10 @@ class OpenAiCompatibleCloudClient(
         val model = CloudModels.byId(modelId) ?: return@flow
         if (apiKey.isBlank() || model.provider == CloudProvider.GEMINI) return@flow
         val conn = URL(endpointFor(model.provider)).openConnection() as HttpURLConnection
+        activeConnection = conn
         conn.requestMethod = "POST"; conn.setRequestProperty("Content-Type","application/json")
         conn.setRequestProperty("Authorization","Bearer $apiKey"); conn.setRequestProperty("Accept","text/event-stream")
-        conn.connectTimeout = 30_000; conn.readTimeout = READ_TIMEOUT_MS; conn.doOutput = true
+        conn.connectTimeout = 12_000; conn.readTimeout = READ_TIMEOUT_MS; conn.doOutput = true
         val body = JSONObject(buildRequestJson(model.id,prompt,history)).put("stream",true).toString()
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         if (conn.responseCode !in 200..299) return@flow
@@ -90,6 +93,17 @@ class OpenAiCompatibleCloudClient(
     companion object {
         const val MAX_ATTEMPTS = 2
         const val READ_TIMEOUT_MS = 35_000
+
+        /** الاتصال الجاري ليقطعه requestStop فعليًا. */
+        @Volatile
+        private var activeConnection: HttpURLConnection? = null
+
+        fun disconnectActive() {
+            try {
+                activeConnection?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
 
         fun endpointFor(provider: CloudProvider): String = when (provider) {
             CloudProvider.OPENROUTER -> "https://openrouter.ai/api/v1/chat/completions"
@@ -150,10 +164,11 @@ class OpenAiCompatibleCloudClient(
             try {
                 val conn = URL(endpointFor(model.provider))
                     .openConnection() as HttpURLConnection
+                activeConnection = conn
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("Authorization", "Bearer $apiKey")
-                conn.connectTimeout = 30_000
+                conn.connectTimeout = 12_000
                 conn.readTimeout = READ_TIMEOUT_MS
                 conn.doOutput = true
                 conn.outputStream.use {
@@ -167,16 +182,23 @@ class OpenAiCompatibleCloudClient(
                     ?.bufferedReader()?.readText() ?: ""
                 conn.disconnect()
                 if (code !in 200..299) {
+                    val detail = body.replace(apiKey, "•••").take(200).trim()
                     return@withContext Result.failure(
                         GeminiHttpException(
                             code,
-                            "خطأ من ${model.provider.displayName} (HTTP $code)."
+                            "خطأ من ${model.provider.displayName} (HTTP $code)" +
+                                if (detail.isNotEmpty()) ": $detail" else "."
                         )
                     )
                 }
                 Result.success(parseReply(body))
+            } catch (e: CancellationException) {
+                disconnectActive()
+                throw e
             } catch (e: Exception) {
                 Result.failure(e)
+            } finally {
+                if (activeConnection != null) activeConnection = null
             }
         }
     }

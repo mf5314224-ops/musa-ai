@@ -225,18 +225,19 @@ class CloudFailure(val error: CloudError, message: String? = null) :
  *   the server was reached but did not answer in time).
  * - Anything else → [CloudError.Unknown].
  *
- * Note: a 400 for a bad key is NOT classified as InvalidKey — Gemini
- * reports an invalid key as 401/403 on this endpoint, and a 400 here is
- * unverified, so it stays Unknown rather than telling the owner the
- * wrong fix.
+ * 400/404 (bad request / unknown model) classify as InvalidModel so
+ * the user sees a clear reason instead of a silent Unknown (2026-12-19).
  */
 fun classifyCloudFailure(statusCode: Int?, cause: Throwable?): CloudError {
     val code = statusCode ?: extractHttpCode(cause)
     if (code != null) {
         return when (code) {
             401, 403 -> CloudError.InvalidKey
+            404 -> CloudError.InvalidModel
             429 -> CloudError.RateLimited
             in 500..599 -> CloudError.ServerError
+            // 400: صيغة طلب/نموذج غير صالح — سبب واضح بدل Unknown الصامت.
+            400 -> CloudError.InvalidModel
             else -> CloudError.Unknown
         }
     }
@@ -285,6 +286,11 @@ sealed interface CloudCallOutcome {
  * reply arrives whole, and [CloudCallOutcome.Success.text] is the
  * complete reply (possibly empty when the server returns no parts).
  */
+/** عميل سحابي يقدر يقطع اتصاله فعليًا عند إيقاف المستخدم، لا إلغاء coroutine فقط. */
+interface StoppableCloudClient {
+    fun requestStop()
+}
+
 interface CloudModelClient {
     suspend fun generate(
         apiKey: String,
@@ -322,7 +328,9 @@ class GeminiCloudModelClient(
     ) -> Result<String> = { apiKey, prompt, history, model ->
         GeminiCloudClient.generate(apiKey, prompt, history, model)
     }
-) : CloudModelClient {
+) : CloudModelClient, StoppableCloudClient {
+
+    override fun requestStop() = GeminiCloudClient.requestStop()
 
     override suspend fun generate(
         apiKey: String,
