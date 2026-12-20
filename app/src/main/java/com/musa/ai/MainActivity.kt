@@ -514,7 +514,7 @@ fun MusaApp() {
                                 )
                             },
                             onSetCloudKeyExternal = { id, key ->
-                                CloudModels.byId(id)?.provider?.let { vm.setProviderKey(it, key) }
+                                CloudModels.byId(id)?.provider?.let { vm.setProviderKey(it, key, id) }
                             },
                             onCancelDownloadExternal = { vm.cancelDownload() },
                             onSelectModelExternal = { id ->

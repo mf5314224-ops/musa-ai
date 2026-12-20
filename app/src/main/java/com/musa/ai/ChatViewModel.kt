@@ -139,6 +139,27 @@ sealed class DownloadState {
     ) : DownloadState()
 }
 
+/**
+ * Saving a cloud key when no local model is downloaded IS the
+ * onboarding activation («تفعيل Gemini والبدء»): it must turn cloud
+ * on and enter the chat, otherwise Back from Settings re-gates to
+ * the welcome screen forever (CI 574 loop). With a downloaded local
+ * model the chosen model stays in charge — saving a key never
+ * silently switches away from it. The launch-time heal passes
+ * [requireNeverEntered] so only a trapped first-run (key saved,
+ * chat never reached) is auto-activated, never a returning user
+ * who deliberately turned cloud off.
+ */
+internal fun shouldActivateCloudFromSavedKey(
+    downloadedIdsEmpty: Boolean,
+    cloudEnabled: Boolean,
+    hasEnteredChat: Boolean,
+    hasAnyKey: Boolean,
+    requireNeverEntered: Boolean
+): Boolean =
+    downloadedIdsEmpty && !cloudEnabled && hasAnyKey &&
+        (!requireNeverEntered || !hasEnteredChat)
+
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
     val savedConversationIds: List<String> = emptyList(),
@@ -663,6 +684,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { SecureKeyStore.migrate(application) }
         viewModelScope.launch { _ui.collect { if (!it.isGenerating) drainQueueIfIdle() } }
         refreshDownloaded()
+        // CI 574 heal: an install trapped by the old save-key-only
+        // path (key stored, cloud off, chat never entered, no local
+        // model) activates cloud on launch instead of showing the
+        // welcome screen again — no need to re-save the key.
+        activateCloudFromSavedKey(null, requireNeverEntered = true)
         // Speed: preload the selected downloaded model in the
         // background so the first send does not pay engine load.
         // Skipped when cloud answers (local load would waste RAM).
@@ -1000,8 +1026,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled) markEnteredChat()
     }
 
-    /** Store a provider key encrypted in AndroidKeyStore (never plaintext prefs). */
-    fun setProviderKey(provider: CloudProvider, key: String) {
+    /**
+     * Store a provider key encrypted in AndroidKeyStore (never
+     * plaintext prefs). [modelId] is the cloud model row the key was
+     * saved from, so activation runs THAT model, not a default whose
+     * provider may have no key.
+     *
+     * CI 574 loop fix: saving the key used to only store it — cloud
+     * stayed off and hasEnteredChat stayed false, so Back from
+     * Settings returned to the welcome screen and «تفعيل Gemini
+     * والبدء» led back to Settings, with no path to the chat. Now,
+     * with no downloaded local model, saving a non-blank key
+     * activates cloud and enters the chat (see
+     * [shouldActivateCloudFromSavedKey]).
+     */
+    fun setProviderKey(provider: CloudProvider, key: String, modelId: String? = null) {
         SecureKeyStore.write(getApplication<Application>(), provider.keyPref, key)
         _ui.update {
             when (provider) {
@@ -1010,6 +1049,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 CloudProvider.GROQ -> it.copy(groqKey = key)
             }
         }
+        if (key.isNotBlank()) {
+            activateCloudFromSavedKey(modelId, requireNeverEntered = false)
+        }
+    }
+
+    /**
+     * Turn cloud on from an already-saved key and enter the chat,
+     * when [shouldActivateCloudFromSavedKey] allows it. Picks the
+     * model the key was saved from, else the selected cloud model,
+     * else the first cloud model whose provider has a key — never a
+     * model that cannot actually run. Persists cloud_enabled +
+     * selected_cloud_model and marks chat entered, so the welcome
+     * gate never fires again, including after an app restart.
+     */
+    private fun activateCloudFromSavedKey(
+        preferredModelId: String?,
+        requireNeverEntered: Boolean
+    ) {
+        val state = _ui.value
+        val hasAnyKey = state.geminiKey.isNotBlank() ||
+            state.openRouterKey.isNotBlank() || state.groqKey.isNotBlank()
+        if (!shouldActivateCloudFromSavedKey(
+                downloadedIdsEmpty = state.downloadedIds.isEmpty(),
+                cloudEnabled = state.cloudEnabled,
+                hasEnteredChat = state.hasEnteredChat,
+                hasAnyKey = hasAnyKey,
+                requireNeverEntered = requireNeverEntered
+            )
+        ) return
+        val preferred = preferredModelId
+            ?.takeIf { CloudModels.isTextChatModel(it) }
+        val modelId = when {
+            preferred != null && keyForModel(preferred).isNotBlank() -> preferred
+            keyForModel(state.selectedCloudModelId).isNotBlank() ->
+                state.selectedCloudModelId
+            else -> CloudModels.TEXT_CHAT_MODELS
+                .firstOrNull { keyForModel(it.id).isNotBlank() }?.id
+                ?: return
+        }
+        prefs.edit()
+            .putBoolean("cloud_enabled", true)
+            .putString("selected_cloud_model", modelId)
+            .apply()
+        _ui.update {
+            it.copy(cloudEnabled = true, selectedCloudModelId = modelId)
+        }
+        markEnteredChat()
     }
 
     /** The stored key for the provider that serves [modelId] ("" when none). */
@@ -1051,8 +1137,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun selectCloudModel(modelId: String) {
         if (!CloudModels.isTextChatModel(modelId)) return
-        prefs.edit().putString("selected_cloud_model", modelId).apply()
         val hasKey = keyForModel(modelId).isNotBlank()
+        // Persist cloud_enabled too: enabling cloud only in state
+        // lost it on restart (chat showed, but send went on-device
+        // with no downloaded model).
+        prefs.edit().putString("selected_cloud_model", modelId)
+            .apply { if (hasKey) putBoolean("cloud_enabled", true) }
+            .apply()
         _ui.update {
             it.copy(
                 selectedCloudModelId = modelId,
