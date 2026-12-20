@@ -41,7 +41,8 @@ class OpenAiCompatibleCloudClient(
         apiKey: String,
         modelId: String,
         prompt: String,
-        history: List<Pair<String, String>>
+        history: List<Pair<String, String>>,
+        images: List<CloudImage>
     ): CloudCallOutcome {
         val startMs = System.currentTimeMillis()
         val elapsed = { System.currentTimeMillis() - startMs }
