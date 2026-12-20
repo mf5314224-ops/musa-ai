@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Fetch pinned PRoot (Termux build, GPL-2.0-or-later) for arm64-v8a.
-# Pins verified 2026-12-13 in termux-main stable binary-aarch64 Packages.
+# Pins verified 2026-12-20 in termux-main stable binary-aarch64 Packages.
 # Places: app/src/main/jniLibs/arm64-v8a/libproot.so (+ loader + libs).
 # Corresponding source: https://github.com/termux/proot (GPL-2.0-or-later),
 # talloc LGPL-3.0-or-later, libandroid-shmem BSD-2-Clause/MIT-style.
 # Ship licence texts + source offer with any distributed APK.
 set -euo pipefail
-BASE="https://plug-mirror.rcac.purdue.edu/termux/apt/termux-main"
+BASE="https://packages.termux.dev/apt/termux-main"
 OUT="${1:-app/src/main/jniLibs/arm64-v8a}"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT"
@@ -19,8 +19,8 @@ fetch() { # path sha256
 }
 fetch pool/main/p/proot/proot_5.1.107.105_aarch64.deb \
   da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439
-fetch pool/main/libt/libtalloc/libtalloc_2.5.0_aarch64.deb \
-  556591f43bb773ad8777e1a29522640866a55f95dab71914418b94a8c58ad5a7
+fetch pool/main/libt/libtalloc/libtalloc_2.6.0_aarch64.deb \
+  9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d
 fetch pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb \
   0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
 
