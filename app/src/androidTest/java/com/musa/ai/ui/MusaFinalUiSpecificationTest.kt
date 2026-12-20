@@ -339,8 +339,8 @@ class MusaFinalUiSpecificationTest {
             .performScrollToNode(hasTestTag("musa-settings-row-extensions"))
         composeRule.onNodeWithTag("musa-settings-row-extensions").performClick()
         composeRule.onNodeWithTag("musa-extensions-list").assertIsDisplayed()
-        composeRule.onNodeWithTag("musa-extension-toggle-ext_translation").performClick()
-        assertTrue(state.extensions.first { it.id == "ext_translation" }.isEnabled)
+        composeRule.onNodeWithTag("musa-extension-toggle-ext_weather").performClick()
+        assertFalse(state.extensions.first { it.id == "ext_weather" }.isEnabled)
         composeRule.onNodeWithTag("musa-settings-back-btn").performClick()
 
         // 10) مظهر التطبيق (بدون أي إعداد للون التطبيق)

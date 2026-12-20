@@ -123,8 +123,8 @@ class MusaSettingsInteractiveUiTest {
         composeRule.onNodeWithTag("musa-settings-overview-list")
             .performScrollToNode(hasTestTag("musa-settings-row-extensions"))
         composeRule.onNodeWithTag("musa-settings-row-extensions").performClick()
-        composeRule.onNodeWithTag("musa-extension-toggle-ext_translation").performClick()
-        assertTrue("ext_translation" in settingsStore.load().enabledExtensionIds)
+        composeRule.onNodeWithTag("musa-extension-toggle-ext_weather").performClick()
+        assertFalse("ext_weather" in settingsStore.load().enabledExtensionIds)
         composeRule.onNodeWithTag("musa-settings-back-btn").performClick()
 
         // 9) المظهر والصوت والإشعارات
