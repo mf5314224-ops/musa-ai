@@ -217,6 +217,7 @@ fun MusaWiredAppRoot(
                 activeProjectName = extras.activeProject?.name,
                 pendingAttachments = extras.pendingAttachments,
                 onRemoveAttachment = { viewModel.removeAttachment(it) },
+                onReplaceAttachment = { id, uri, name -> viewModel.replaceAttachment(id, uri, name) },
                 onStopGeneration = { onStopExternal?.invoke() },
                 onAttachImageClick = { imagePickerLauncher.launch("image/*") },
                 onAttachFileClick = { filePickerLauncher.launch(arrayOf("*/*")) },
