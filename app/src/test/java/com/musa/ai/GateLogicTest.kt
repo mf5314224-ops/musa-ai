@@ -123,6 +123,85 @@ class GateLogicTest {
         }
     }
 
+    // ---- CI 574 loop: saving the Gemini key from the welcome flow ----
+
+    @Test
+    fun savingKey_noLocalModel_activatesCloudAndEntersChat() {
+        // The exact trap: welcome -> Settings -> key saved -> Back.
+        // Activation must fire so Back lands in chat, not welcome.
+        assertTrue(
+            shouldActivateCloudFromSavedKey(
+                downloadedIdsEmpty = true,
+                cloudEnabled = false,
+                hasEnteredChat = false,
+                hasAnyKey = true,
+                requireNeverEntered = false
+            )
+        )
+        // After activation the gate no longer shows the welcome screen.
+        val afterSave = state(downloaded = false, cloudEnabled = true, hasEnteredChat = true)
+        assertFalse(showsDownloadScreen(afterSave))
+    }
+
+    @Test
+    fun savingKey_withDownloadedLocalModel_neverSwitchesAway() {
+        // The chosen local model stays in charge; saving a cloud key
+        // for later must not silently substitute cloud.
+        assertFalse(
+            shouldActivateCloudFromSavedKey(
+                downloadedIdsEmpty = false,
+                cloudEnabled = false,
+                hasEnteredChat = true,
+                hasAnyKey = true,
+                requireNeverEntered = false
+            )
+        )
+    }
+
+    @Test
+    fun launchHeal_onlyForTrappedFirstRun() {
+        // Trapped CI 574 install: key stored, never entered -> heal.
+        assertTrue(
+            shouldActivateCloudFromSavedKey(
+                downloadedIdsEmpty = true,
+                cloudEnabled = false,
+                hasEnteredChat = false,
+                hasAnyKey = true,
+                requireNeverEntered = true
+            )
+        )
+        // Returning user who turned cloud off -> never auto-activate.
+        assertFalse(
+            shouldActivateCloudFromSavedKey(
+                downloadedIdsEmpty = true,
+                cloudEnabled = false,
+                hasEnteredChat = true,
+                hasAnyKey = true,
+                requireNeverEntered = true
+            )
+        )
+        // No key at all -> welcome screen is correct, nothing to heal.
+        assertFalse(
+            shouldActivateCloudFromSavedKey(
+                downloadedIdsEmpty = true,
+                cloudEnabled = false,
+                hasEnteredChat = false,
+                hasAnyKey = false,
+                requireNeverEntered = true
+            )
+        )
+        // Cloud already on -> nothing to do.
+        assertFalse(
+            shouldActivateCloudFromSavedKey(
+                downloadedIdsEmpty = true,
+                cloudEnabled = true,
+                hasEnteredChat = false,
+                hasAnyKey = true,
+                requireNeverEntered = false
+            )
+        )
+    }
+
     @Test
     fun gate_isIndependentOfOtherUiFlags() {
         // Unrelated UI state (generating, thinking, dark mode) must not
