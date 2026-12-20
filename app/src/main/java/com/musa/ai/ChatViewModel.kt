@@ -1032,6 +1032,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val cloudClient: CloudModelClient = GeminiCloudModelClient()
     private val openAiCloudClient = OpenAiCompatibleCloudClient()
 
+    @Volatile private var pendingTurnImages: List<com.musa.ai.cloud.CloudImage> = emptyList()
+    @Volatile private var pendingTurnImageUris: List<String> = emptyList()
+    fun setPendingTurnImages(images: List<com.musa.ai.cloud.CloudImage>, uris: List<String>) {
+        pendingTurnImages = images; pendingTurnImageUris = uris
+    }
+
     /**
      * C-033 — pick a cloud text-chat model (from the model picker).
      * - Unknown ids and the voice-only Live model are ignored outright:
@@ -1225,6 +1231,44 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun cancelDownload() {
         downloadJob?.cancel()
+    }
+
+    /** رد مباشر داخل المحادثة (قراءة شاشة مثلًا) بلا نموذج. */
+    fun sendDirectAnswer(prompt: String, answer: String) {
+        if (_ui.value.isGenerating) return
+        val requestId = turnOwner.begin()
+        val userMsg = ChatMessage(id = nextId++, role = Role.USER, text = prompt)
+        val modelMsg = ChatMessage(
+            id = nextId++, role = Role.MODEL, text = answer,
+            isStreaming = false, source = Source.ON_DEVICE, hasVisibleContent = true
+        )
+        _ui.update { it.copy(messages = it.messages + userMsg + modelMsg, input = "", isGenerating = false) }
+        turnOwner.finish(requestId)
+    }
+
+    /** وصلة حقيقية (طقس/ويكيبيديا): رد من خدمة حية داخل المحادثة. */
+    fun sendConnectorQuery(prompt: String, query: com.musa.ai.connectors.WebConnectors.Query) {
+        if (_ui.value.isGenerating) return
+        val requestId = turnOwner.begin()
+        cloudJob = null
+        val userMsg = ChatMessage(id = nextId++, role = Role.USER, text = prompt)
+        val modelMsg = ChatMessage(
+            id = nextId++, role = Role.MODEL, text = "بجيب المعلومة…",
+            isStreaming = true, source = Source.CLOUD
+        )
+        _ui.update { it.copy(messages = it.messages + userMsg + modelMsg, input = "", isGenerating = true) }
+        generationJob = viewModelScope.launch {
+            val result = com.musa.ai.connectors.WebConnectors.answer(query)
+            val text = result.getOrElse {
+                "معرفتش أجيب المعلومة دلوقتي: ${it.message ?: "خطأ في الاتصال"}. تأكد من الإنترنت وجرّب تاني."
+            }
+            if (turnOwner.isCurrent(requestId)) {
+                _ui.update { st -> st.copy(messages = st.messages.map {
+                    if (it.id == modelMsg.id) it.copy(text = text, isStreaming = false, hasVisibleContent = true) else it
+                }) }
+            }
+            attachTurnCompletion(requestId)
+        }
     }
 
     fun send() {
@@ -1666,10 +1710,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             (effectivePlan.subgoals.size > 1 && _ui.value.selectedModel.thinkingCapable)
         trace?.thinkingEnabled = agentThinking
         val log = StringBuilder()
-        if (tipsNote.isNotEmpty()) {
-            log.append("💡 تم تطبيق ${tipsNote.size} نصيحة محفوظة من تصحيحاتك السابقة.\n")
-            updateAgentMessage(agentMsg.id, log.toString())
-        }
+        // النصايح المحفوظة داخلية: لا تظهر أبدًا في فقاعة الرد.
         val workingMemory = WorkingMemory()
         val runner = AgentRunner(
             operator = Operator(
@@ -1700,19 +1741,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 it !is AgentAction.Percentage &&
                                 it !is AgentAction.CurrentTime)
                         }
-                        log.append("• ${event.description}\n")
-                        updateAgentMessage(agentMsg.id, log.toString())
+                        // تقدم الخطوات في قائمة المهام، لا في فقاعة الرد.
                     }
                     is AgentEvent.StepDone -> {
                         // Fix 9 — a finished step means the Reflector confirmed it.
                         trace?.toolResult = traceText(event.result)
                         trace?.reflectorOutput = "Confirmed"
-                        log.append("  ✓ ${event.result}\n")
-                        updateAgentMessage(agentMsg.id, log.toString())
                     }
                     is AgentEvent.StepFailed -> {
                         trace?.reflectorOutput = "Failed: ${event.error}"
-                        log.append("  ✗ ${event.error}\n")
+                        log.append("${event.error}\n")
                         updateAgentMessage(agentMsg.id, log.toString())
                     }
                     is AgentEvent.Replanned -> {
@@ -1724,8 +1762,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         // Phase 3.0 — record the run duration for the metrics snapshot.
                         metricsStore.recordRunDuration(result.durationMs)
                         onFinished?.invoke(result)
-                        val finalText = log.toString().trimEnd() +
-                            "\n\n${result.summary} (تم في ${result.durationMs} مللي ثانية)"
+                        val finalText = result.summary
                         _ui.update { s ->
                             s.copy(
                                 messages = s.messages.map {
@@ -1876,15 +1913,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 // Correction B(2): the agent loop's Reply action uses the
                 // AGENT conversation (agent prompt + tools); direct chat uses
                 // CHAT (chat prompt, no tools).
-                repository.generateFlow(model, prompt, useThinking, ConversationMode.AGENT).collect { update ->
-                    if (update is GenerationUpdate.Token) fullText = update.fullText
+                com.musa.ai.generation.LocalGenerationEngine(
+                    repository, model, useThinking, ConversationMode.AGENT
+                ).events(com.musa.ai.generation.GenerationRequest(turnOwner.currentId(), prompt))
+                    .collect { update ->
+                    if (update is com.musa.ai.generation.GenerationEvent.Failed) {
+                        throw (update.cause ?: IllegalStateException(update.reasonAr))
+                    }
+                    if (update is com.musa.ai.generation.GenerationEvent.Token) fullText = update.fullText
                     // P0 fix (build61) — Done carries the final text; ignoring
                     // it meant a flow that completed with zero Token updates
                     // returned a successful EMPTY reply, which the agent path
                     // then persisted as a bare-empty completed row.
                     // Re-audit guard (same as streamOnDeviceOnce): never let a
                     // blank Done flush blank a good answer from the Tokens.
-                    if (update is GenerationUpdate.Done) {
+                    if (update is com.musa.ai.generation.GenerationEvent.Done) {
                         lastStats = update.stats
                         if (update.finalText.isNotBlank()) fullText = update.finalText
                     }
@@ -1943,15 +1986,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Phase 2.1 — prepend learned-tip notes to the model prompt. The
      * displayed user message keeps the original text.
      */
-    private fun withTips(prompt: String, tips: List<String>): String {
-        // All112b: clear-answer contract on every path (cloud + on-device).
-        val head = AnswerContract.SYSTEM
+    private fun withTips(prompt: String, tips: List<String>, cloud: Boolean = false): String {
+        // تعليمات النظام تُحقن هنا فقط، داخل مسار النموذج، ولا تدخل
+        // رسالة المستخدم المعروضة/المحفوظة ولا موجّه النية.
+        val persona = if (cloud) com.musa.ai.agent.MusaSystemInstructions.FULL
+            else com.musa.ai.agent.MusaSystemInstructions.SHORT_LOCAL
+        val head = persona + "\n\n" + AnswerContract.SYSTEM
         if (tips.isEmpty()) return head + "\n\n" + prompt
         return head + "\nملاحظات من تصحيحات سابقة (التزم بها):\n" +
             tips.joinToString("\n") { "- $it" } + "\n\n$prompt"
     }
 
     private fun sendViaCloud(prompt: String, tips: List<String> = emptyList(), trace: TurnTrace? = null) {
+        val turnImages = pendingTurnImages
+        pendingTurnImages = emptyList(); pendingTurnImageUris = emptyList()
         val state = _ui.value
         // PII gateway: minimise + redact BEFORE anything leaves the device.
         // The cloud never sees real emails, phones, IDs, cards or keys.
@@ -1960,7 +2008,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .takeLast(10)
             .map { (if (it.role == Role.USER) "user" else "model") to it.text }
         val history = redactor.minimiseHistory(rawHistory)
-        val promptRedaction = redactor.redact(withTips(prompt, tips))
+        val promptRedaction = redactor.redact(withTips(prompt, tips, cloud = true))
         val historyRedactions = history.map { (role, text) -> role to redactor.redact(text) }
         val mapping = promptRedaction.mapping +
             historyRedactions.flatMap { it.second.mapping.entries }
@@ -2034,37 +2082,43 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val client = if (CloudModels.byId(modelId)?.provider == CloudProvider.GEMINI ||
                 CloudModels.byId(modelId) == null
             ) cloudClient else openAiCloudClient
-            // SSE streaming for OpenRouter/Groq: deltas update the bubble
-            // live; empty stream falls through to one-shot generate().
-            if (client === openAiCloudClient) {
-                val started = System.currentTimeMillis(); var acc = ""
-                try {
-                    openAiCloudClient.generateStreaming(providerKey, modelId, promptRedaction.text, safeHistory)
-                        .collect { delta ->
-                            if (acc.isEmpty()) trace?.firstTokenTimeMs = System.currentTimeMillis()
-                            acc += delta
-                            val shown = redactor.inspectResponse(acc, mapping)
-                            _ui.update { s -> s.copy(messages = s.messages.map { if (it.id == modelMsg.id) it.copy(text = shown, hasVisibleContent = shown.isNotBlank()) else it }) }
-                        }
-                } catch (e: CancellationException) { throw e } catch (e: Exception) { /* fall through */ }
-                if (acc.isNotBlank()) {
-                    val elapsed = System.currentTimeMillis() - started
-                    val text = redactor.inspectResponse(acc, mapping)
-                    val done = modelMsg.copy(text = text, isStreaming = false, stats = GenStats(elapsed, text.length), hasVisibleContent = true)
-                    _ui.update { s -> s.copy(messages = s.messages.map { if (it.id == modelMsg.id) done else it }) }
-                    viewModelScope.launch { try { chatHistory.completeAssistantMessage(modelMsg.id, done.text, statsElapsedMs = elapsed, statsChars = text.length) } catch (e: Exception) {} }
-                    trace?.cloudElapsedMs = elapsed; trace?.cloudAttempts = 1
-                    CloudLatencyLog.record(modelId, elapsed, 1); metricsStore.recordFirstResponseLatency(elapsed)
-                    trace?.rawCharCount = text.length; trace?.displayedFinalOutput = traceText(done.text)
-                    trace?.visibleCharCount = done.text.length; trace?.emptyFinal = false
-                    trace?.finishTimeMs = System.currentTimeMillis(); trace?.finishReason = "COMPLETED_SSE"
-                    trace?.let { GenerationTraceLog.add(it.toTrace()) }
-                    return@launch
+            // مسار المحادثة السحابي يمر بعقد التوليد الموحد (بث + صور + إيقاف).
+            val engine = com.musa.ai.generation.CloudGenerationEngine(
+                client, providerKey, modelId,
+                streaming = if (client === openAiCloudClient) {
+                    { p, h, imgs -> openAiCloudClient.generateStreaming(providerKey, modelId, p, h, imgs) }
+                } else null
+            )
+            var streamed = false
+            var outcome: CloudCallOutcome? = null
+            val startedMs = System.currentTimeMillis()
+            engine.events(com.musa.ai.generation.GenerationRequest(
+                turnOwner.currentId(), promptRedaction.text, safeHistory, turnImages
+            )).collect { event ->
+                when (event) {
+                    is com.musa.ai.generation.GenerationEvent.Token -> {
+                        streamed = true
+                        if (trace?.firstTokenTimeMs == null) trace?.firstTokenTimeMs = System.currentTimeMillis()
+                        val shown = redactor.inspectResponse(event.fullText, mapping)
+                        _ui.update { st -> st.copy(messages = st.messages.map {
+                            if (it.id == modelMsg.id) it.copy(text = shown, hasVisibleContent = shown.isNotBlank()) else it }) }
+                    }
+                    is com.musa.ai.generation.GenerationEvent.Done -> outcome =
+                        CloudCallOutcome.Success(event.finalText, modelId,
+                            event.cloudElapsedMs ?: (System.currentTimeMillis() - startedMs),
+                            event.cloudAttempts ?: 1)
+                    is com.musa.ai.generation.GenerationEvent.Failed -> outcome =
+                        CloudCallOutcome.Failure(
+                            com.musa.ai.cloud.CloudError.Custom(event.reasonAr), modelId,
+                            event.cloudElapsedMs ?: (System.currentTimeMillis() - startedMs),
+                            event.cloudAttempts ?: 1)
+                    else -> Unit
                 }
             }
-            when (val outcome = client.generate(
-                providerKey, modelId, promptRedaction.text, safeHistory
-            )) {
+            if (streamed) trace?.finishReason = "COMPLETED_SSE"
+            when (val outcome = outcome ?: CloudCallOutcome.Failure(
+                com.musa.ai.cloud.CloudError.Unknown, modelId,
+                System.currentTimeMillis() - startedMs, 1)) {
                 is CloudCallOutcome.Success -> {
                     val elapsed = outcome.elapsedMs
                     // C-038 — per-request wait measurement: the
@@ -2109,7 +2163,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     trace?.visibleCharCount = done.text.length
                     trace?.emptyFinal = false
                     trace?.finishTimeMs = System.currentTimeMillis()
-                    trace?.finishReason = "COMPLETED"
+                    if (trace?.finishReason == null) trace?.finishReason = "COMPLETED"
                     trace?.let { GenerationTraceLog.add(it.toTrace()) }
                 }
                 is CloudCallOutcome.Failure -> {
@@ -2203,9 +2257,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val sendStartMs = System.currentTimeMillis()
         // C-038 — tracked as generationJob so leaving the
         // conversation (newChat) cancels the stream.
+        val localImageUris = pendingTurnImageUris
+        pendingTurnImages = emptyList(); pendingTurnImageUris = emptyList()
         generationJob = viewModelScope.launch {
             try {
-                runOnDeviceAttempts(prompt, tips, modelMsg, sendStartMs, trace)
+                var effectivePrompt = prompt
+                if (localImageUris.isNotEmpty()) {
+                    val ocrTexts = localImageUris.mapNotNull { uri ->
+                        runCatching {
+                            val bmp = ctx.contentResolver.openInputStream(android.net.Uri.parse(uri))?.use {
+                                android.graphics.BitmapFactory.decodeStream(it)
+                            } ?: return@mapNotNull null
+                            com.musa.ai.control.TesseractOcrEngine(ctx).recognize(bmp)
+                                .fullText.takeIf { it.isNotBlank() }
+                        }.getOrNull()
+                    }
+                    effectivePrompt = if (ocrTexts.isEmpty()) {
+                        prompt + "\n\n[صورة مرفقة: النموذج المحلي لا يرى الصور، ولم يُقرأ نص منها. لرؤية الصورة اختر نموذجًا سحابيًا.]"
+                    } else {
+                        prompt + "\n\n[نص مقروء من الصورة المرفقة]\n" + ocrTexts.joinToString("\n")
+                    }
+                }
+                runOnDeviceAttempts(effectivePrompt, tips, modelMsg, sendStartMs, trace)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -2489,10 +2562,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // collectLatest: a new prompt cancels the old stream.
             // NO .sample() here: sample drops the final Done on upstream
             // close (no flush), which emptied every generation in build61+.
-            repository.generateFlow(model, withTips(prompt, tips), thinking)
+            com.musa.ai.generation.LocalGenerationEngine(repository, model, thinking)
+                .events(com.musa.ai.generation.GenerationRequest(
+                    turnOwner.currentId(), withTips(prompt, tips)))
                 .collectLatest { update ->
                     when (update) {
-                        is GenerationUpdate.ThinkingActive -> {
+                        is com.musa.ai.generation.GenerationEvent.Started -> Unit
+                        is com.musa.ai.generation.GenerationEvent.Stopped -> Unit
+                        is com.musa.ai.generation.GenerationEvent.Failed ->
+                            throw (update.cause ?: IllegalStateException(update.reasonAr))
+                        is com.musa.ai.generation.GenerationEvent.Thinking -> {
                             // C-038 — live thinking indicator: the
                             // engine drives this from the thought
                             // channel / thinking phase, so the cell
@@ -2509,7 +2588,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                         }
-                        is GenerationUpdate.Token -> {
+                        is com.musa.ai.generation.GenerationEvent.Token -> {
                             if (update.fullText.isNotBlank()) lastTokenText = update.fullText
                             // Patch 1: the parser emits "" while it
                             // buffers a thinking draft — that is not a
@@ -2554,7 +2633,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 }
                             }
                         }
-                        is GenerationUpdate.Done -> {
+                        is com.musa.ai.generation.GenerationEvent.Done -> {
                             // Guard: a late orphan `</think>` can make the
                             // parser flush "" — never let Done blank a good
                             // answer accumulated from the Tokens.

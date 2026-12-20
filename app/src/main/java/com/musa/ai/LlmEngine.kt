@@ -1201,7 +1201,7 @@ object GeminiCloudClient {
      */
     const val READ_TIMEOUT_MS = 35_000
 
-    fun buildRequestJson(prompt: String, history: List<Pair<String, String>>): String {
+    fun buildRequestJson(prompt: String, history: List<Pair<String, String>>, images: List<com.musa.ai.cloud.CloudImage> = emptyList()): String {
         val contents = JSONArray()
         for ((role, text) in history) {
             val parts = JSONArray().put(JSONObject().put("text", text))
@@ -1212,6 +1212,10 @@ object GeminiCloudClient {
             )
         }
         val parts = JSONArray().put(JSONObject().put("text", prompt))
+        for (image in images) {
+            parts.put(JSONObject().put("inlineData", JSONObject()
+                .put("mimeType", image.mimeType).put("data", image.base64Data)))
+        }
         contents.put(JSONObject().put("role", "user").put("parts", parts))
         val body = JSONObject()
             .put("contents", contents)
@@ -1246,7 +1250,8 @@ object GeminiCloudClient {
         apiKey: String,
         prompt: String,
         history: List<Pair<String, String>>,
-        model: String = DEFAULT_MODEL
+        model: String = DEFAULT_MODEL,
+        images: List<com.musa.ai.cloud.CloudImage> = emptyList()
     ): Result<String> = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
@@ -1261,7 +1266,7 @@ object GeminiCloudClient {
             connection.connectTimeout = 12_000
             connection.readTimeout = READ_TIMEOUT_MS
             connection.doOutput = true
-            connection.outputStream.use { it.write(buildRequestJson(prompt, history).toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use { it.write(buildRequestJson(prompt, history, images).toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.readText() ?: ""

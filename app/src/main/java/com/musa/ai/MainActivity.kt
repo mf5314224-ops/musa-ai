@@ -274,6 +274,28 @@ fun MusaApp() {
                     "اتصل", "شوف", "اعرض", "صور", "صوّر", "احذف", "امسح", "ثبت", "حمّل", "حمل",
                     "شغل لي", "افتح لي", "ابحث لي", "روح", "ادخل", "اضغط", "دوس", "مرر", "اسحب"
                 )
+                if (text in listOf("اقرأ الشاشة", "اقرا الشاشة", "ايه اللي على الشاشة", "إيه اللي على الشاشة", "شوف الشاشة")) {
+                    val texts = AccessibilityRealAgentActionBridge(appContext).readScreenTexts()
+                        .map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(40)
+                    vm.sendDirectAnswer(text, if (texts.isEmpty()) {
+                        "مش قادر أقرأ الشاشة دلوقتي. فعّل خدمة إمكانية الوصول لموسى من الإعدادات، وبعدين جرّب تاني."
+                    } else {
+                        "اللي ظاهر على الشاشة دلوقتي:\n" + texts.joinToString("\n") { "• $it" }
+                    })
+                    return@send
+                }
+                val connectorQuery = com.musa.ai.connectors.WebConnectors.parseQuery(text)
+                if (connectorQuery != null) {
+                    val extId = when (connectorQuery) {
+                        is com.musa.ai.connectors.WebConnectors.Query.Weather -> "ext_weather"
+                        is com.musa.ai.connectors.WebConnectors.Query.Wikipedia -> "ext_wikipedia"
+                    }
+                    val extEnabled = state.extensions.firstOrNull { it.id == extId }?.isEnabled ?: true
+                    if (extEnabled) {
+                        vm.sendConnectorQuery(text, connectorQuery)
+                        return@send
+                    }
+                }
                 val looksLikePhoneTask = actionWords.any { text.startsWith(it) || text.contains(" " + it + " ") }
                 // خطة متوقفة عند خطوة خطيرة: موافقة/رفض صريحان أولًا.
                 if (vm.hasPendingPlanApproval()) {
@@ -312,16 +334,17 @@ fun MusaApp() {
                             )
                         }
                     }
-                    val persona = if (vm.ui.value.cloudEnabled) {
-                        "[" + com.musa.ai.agent.MusaSystemInstructions.FULL + "]\n\n"
-                    } else ""
+                    // تعليمات النظام لا تُلصق أبدًا في رسالة المستخدم:
+                    // لصقها كان يلوّث موجّه النية (كلمة «الوقت» فيها
+                    // حوّلت «اهلا» لمهمة وقت) ويظهر في التاريخ.
+                    // ChatViewModel يحقنها داخل مسار النموذج فقط.
                     val attachments = homeViewModel.extrasState.value.pendingAttachments
                     val composed = if (attachments.isEmpty()) {
-                        persona + text
+                        text
                     } else {
                         val sections = attachments.map { att ->
                             if (att.isImage) {
-                                "[صورة مرفقة: ${att.displayName} — النموذج الحالي لا يستقبل الصور مباشرة في هذه الشاشة]"
+                                "[صورة مرفقة: ${att.displayName}]"
                             } else {
                                 val content = runCatching {
                                     appContext.contentResolver.openInputStream(
@@ -335,7 +358,37 @@ fun MusaApp() {
                                 }
                             }
                         }
-                        persona + text + "\n\n" + sections.joinToString("\n\n")
+                        text + "\n\n" + sections.joinToString("\n\n")
+                    }
+                    // الصور تصل للنموذج فعلًا: سحابيًا كصورة، ومحليًا OCR.
+                    val imageAtts = attachments.filter { it.isImage }
+                    if (imageAtts.isNotEmpty()) {
+                        val cloudImages = imageAtts.mapNotNull { att ->
+                            runCatching {
+                                val uri = android.net.Uri.parse(att.uriString)
+                                val mime = appContext.contentResolver.getType(uri) ?: "image/jpeg"
+                                val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                    ?: return@mapNotNull null
+                                val finalBytes: ByteArray
+                                val finalMime: String
+                                if (bytes.size > 3_500_000) {
+                                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                        ?: return@mapNotNull null
+                                    val scale = 1600f / maxOf(bmp.width, bmp.height).coerceAtLeast(1)
+                                    val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(
+                                        bmp, (bmp.width * scale).toInt().coerceAtLeast(1),
+                                        (bmp.height * scale).toInt().coerceAtLeast(1), true) else bmp
+                                    val out = java.io.ByteArrayOutputStream()
+                                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                                    finalBytes = out.toByteArray(); finalMime = "image/jpeg"
+                                } else { finalBytes = bytes; finalMime = mime }
+                                com.musa.ai.cloud.CloudImage(
+                                    finalMime,
+                                    android.util.Base64.encodeToString(finalBytes, android.util.Base64.NO_WRAP)
+                                )
+                            }.getOrNull()
+                        }
+                        vm.setPendingTurnImages(cloudImages, imageAtts.map { it.uriString })
                     }
                     homeViewModel.clearAttachments()
                     val sel = state.selectedModelId

@@ -229,6 +229,24 @@ object ModelManager {
                 )
             )
         }
+        val expectedSha = model.sha256?.lowercase()
+        if (expectedSha != null) {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            tmp.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            if (actual != expectedSha) {
+                tmp.delete()
+                return Result.failure(IllegalStateException(
+                    "بصمة الملف المحمّل لا تطابق البصمة الرسمية، فتم حذفه. أعد التحميل."))
+            }
+        }
         if (target.exists()) target.delete()
         if (!tmp.renameTo(target)) {
             return Result.failure(

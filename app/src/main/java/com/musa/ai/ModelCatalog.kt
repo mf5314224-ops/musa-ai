@@ -20,7 +20,9 @@ data class ModelInfo(
     val speedNote: String,
     val description: String,
     val requiresToken: Boolean,
-    val thinkingCapable: Boolean
+    val thinkingCapable: Boolean,
+    /** بصمة SHA-256 الرسمية إن عُرفت؛ null = لم تُنشر/لم تتحقق بعد، لا نخترعها. */
+    val sha256: String? = null
 )
 
 object ModelCatalog {
