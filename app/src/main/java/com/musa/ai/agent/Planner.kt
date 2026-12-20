@@ -22,6 +22,10 @@ class Planner {
         private val TIME_WORDS = listOf(
             "الساعة", "الوقت", "التاريخ", "النهاردة", "اليوم", "time", "date", "today"
         )
+        private val GREETINGS = setOf(
+            "اهلا", "أهلا", "اهلاً", "أهلاً", "مرحبا", "مرحباً", "سلام",
+            "السلام عليكم", "صباح الخير", "مساء الخير", "هاي", "hello", "hi"
+        )
         private val SETTINGS_WORDS = listOf("الإعدادات", "الاعدادات", "settings")
         private val DOWNLOAD_WORDS = listOf(
             "شاشة النماذج", "تحميل نموذج", "حمّل نموذج", "حمل نموذج", "النماذج", "download"
@@ -59,6 +63,9 @@ class Planner {
      */
     fun classifyTurn(text: String): TurnIntent {
         val lower = text.lowercase()
+        // تحية صافية = محادثة دائمًا، مهما احتوت حروفها كلمات أخرى.
+        val greeting = text.trim().trim('!', '؟', '?', '.', '،', ' ')
+        if (greeting in GREETINGS) return TurnIntent.CHAT
         val isNavigation =
             SETTINGS_WORDS.any { it in text } ||
                 DOWNLOAD_WORDS.any { it in text } ||
