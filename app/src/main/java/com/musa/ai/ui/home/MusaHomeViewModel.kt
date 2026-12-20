@@ -463,6 +463,17 @@ class MusaHomeViewModel(
         }
     }
 
+    fun replaceAttachment(attachmentId: String, uriString: String, displayName: String) {
+        _extrasState.update { current ->
+            current.copy(
+                pendingAttachments = current.pendingAttachments.map {
+                    if (it.id == attachmentId) it.copy(uriString = uriString, displayName = displayName) else it
+                },
+                statusNotice = "تم قص الصورة المرفقة"
+            )
+        }
+    }
+
     fun removeAttachment(attachmentId: String) {
         _extrasState.update { current ->
             current.copy(pendingAttachments = current.pendingAttachments.filterNot { it.id == attachmentId })

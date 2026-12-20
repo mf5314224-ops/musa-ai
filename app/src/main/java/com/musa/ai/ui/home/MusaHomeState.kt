@@ -266,22 +266,22 @@ val DefaultConnections: List<ConnectionEntry> = listOf(
 
 val DefaultExtensions: List<ExtensionEntry> = listOf(
     ExtensionEntry(
-        id = "ext_voice_summary",
-        title = "ملخّص الرسائل الصوتية",
-        description = "تحويل الملاحظات الصوتية الطويلة إلى نقاط واضحة.",
+        id = "ext_weather",
+        title = "الطقس",
+        description = "طقس حقيقي لأي مدينة. جرّب: الطقس في القاهرة",
         isEnabled = true
     ),
     ExtensionEntry(
-        id = "ext_daily_planner",
-        title = "منظّم اليوم",
-        description = "ترتيب أولوياتك الصباحية وتقسيمها لخطوات سهلة.",
+        id = "ext_wikipedia",
+        title = "ويكيبيديا العربية",
+        description = "ملخصات حقيقية من ويكيبيديا. جرّب: ويكيبيديا الأهرامات",
         isEnabled = true
     ),
     ExtensionEntry(
-        id = "ext_translation",
-        title = "المترجم الفوري",
-        description = "ترجمة النصوص والرسائل بلغة عربية سلسة وواضحة.",
-        isEnabled = false
+        id = "ext_phone_control",
+        title = "التحكم في الهاتف",
+        description = "فتح التطبيقات وتنفيذ خطوات بعد موافقتك، من إعدادات التحكم.",
+        isEnabled = true
     )
 )
 

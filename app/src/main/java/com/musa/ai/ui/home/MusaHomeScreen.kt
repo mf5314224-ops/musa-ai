@@ -1,11 +1,15 @@
 package com.musa.ai.ui.home
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import com.musa.ai.control.MusaAccessibilityService
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,10 +49,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,11 +69,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -189,6 +197,7 @@ fun MusaHomeScreen(
     activeProjectName: String? = null,
     pendingAttachments: List<PendingAttachment> = emptyList(),
     onRemoveAttachment: (String) -> Unit = {},
+    onReplaceAttachment: (String, String, String) -> Unit = { _, _, _ -> },
     onAttachImageClick: (() -> Unit)? = null,
     onAttachFileClick: (() -> Unit)? = null,
     onStopGeneration: () -> Unit = {},
@@ -203,6 +212,7 @@ fun MusaHomeScreen(
     var drawerSearchQuery by rememberSaveable { mutableStateOf("") }
     var showModelPicker by rememberSaveable { mutableStateOf(false) }
     var showAttachMenu by rememberSaveable { mutableStateOf(false) }
+    var cropTarget by remember { mutableStateOf<PendingAttachment?>(null) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -421,30 +431,12 @@ fun MusaHomeScreen(
                                 )
                             }
                             pendingAttachments.forEach { attachment ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = (if (attachment.isImage) "صورة مرفقة: " else "ملف مرفق: ") + attachment.displayName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "إزالة",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.danger,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { onRemoveAttachment(attachment.id) }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                            .testTag("musa-remove-attachment-${attachment.id}")
-                                    )
-                                }
+                                AttachmentCard(
+                                    colors = colors,
+                                    attachment = attachment,
+                                    onRemove = { onRemoveAttachment(attachment.id) },
+                                    onCrop = { cropTarget = attachment }
+                                )
                             }
                             if (statusNotice != null) {
                                 Text(
@@ -485,6 +477,17 @@ fun MusaHomeScreen(
                     }
                 }
 
+                cropTarget?.let { target ->
+                    CropAttachmentDialog(
+                        colors = colors,
+                        attachment = target,
+                        onDismiss = { cropTarget = null },
+                        onCropped = { uri, name ->
+                            onReplaceAttachment(target.id, uri, name)
+                            cropTarget = null
+                        }
+                    )
+                }
                 if (showModelPicker) {
                     ModelPickerDialog(
                         colors = colors,
@@ -952,6 +955,167 @@ private fun VoiceChatActiveView(
 }
 
 @Composable
+private fun AttachmentCard(
+    colors: HomeColors,
+    attachment: PendingAttachment,
+    onRemove: () -> Unit,
+    onCrop: () -> Unit
+) {
+    val context = LocalContext.current
+    val thumb = remember(attachment.uriString) {
+        if (!attachment.isImage) null else runCatching {
+            context.contentResolver.openInputStream(Uri.parse(attachment.uriString))?.use {
+                BitmapFactory.decodeStream(it)
+            }
+        }.getOrNull()
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("musa-attachment-card-${attachment.id}"),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(0.7.dp, colors.border)
+    ) {
+        Row(
+            modifier = Modifier.padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb.asImageBitmap(),
+                    contentDescription = attachment.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
+                )
+            } else {
+                Box(
+                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(12.dp))
+                        .background(colors.surface),
+                    contentAlignment = Alignment.Center
+                ) { Text(if (attachment.isImage) "صورة" else "ملف", color = colors.textSecondary) }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = attachment.displayName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (attachment.isImage) "صورة جاهزة للإرسال" else "ملف جاهز للإرسال",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textSecondary
+                )
+            }
+            if (attachment.isImage) {
+                Text(
+                    text = "قص",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.accent,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onCrop)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("musa-crop-attachment-${attachment.id}")
+                )
+            }
+            Text(
+                text = "إزالة",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.danger,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onRemove)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("musa-remove-attachment-${attachment.id}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun CropAttachmentDialog(
+    colors: HomeColors,
+    attachment: PendingAttachment,
+    onDismiss: () -> Unit,
+    onCropped: (String, String) -> Unit
+) {
+    val context = LocalContext.current
+    var aspect by remember { mutableStateOf(1f) }
+    var offsetY by remember { mutableStateOf(0f) }
+    val bitmap = remember(attachment.uriString) {
+        runCatching {
+            context.contentResolver.openInputStream(Uri.parse(attachment.uriString))?.use {
+                BitmapFactory.decodeStream(it)
+            }
+        }.getOrNull()
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("قص الصورة") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = attachment.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(220.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                } else {
+                    Text("تعذّر فتح الصورة للقص.")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("مربع" to 1f, "٤:٣" to 4f / 3f, "١٦:٩" to 16f / 9f).forEach { (label, value) ->
+                        Surface(
+                            modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                .clickable { aspect = value },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (aspect == value) colors.accent else colors.surfaceElevated
+                        ) {
+                            Text(
+                                label,
+                                color = if (aspect == value) Color.White else colors.textPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                Text("حرّك مكان القص لفوق وتحت", style = MaterialTheme.typography.labelSmall)
+                Slider(value = offsetY, onValueChange = { offsetY = it }, valueRange = -1f..1f)
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                enabled = bitmap != null,
+                onClick = {
+                    val src = bitmap ?: return@TextButton
+                    val cropW: Int
+                    val cropH: Int
+                    if (src.width.toFloat() / src.height > aspect) {
+                        cropH = src.height; cropW = (cropH * aspect).toInt().coerceAtLeast(1)
+                    } else {
+                        cropW = src.width; cropH = (cropW / aspect).toInt().coerceAtLeast(1)
+                    }
+                    val x = (src.width - cropW) / 2
+                    val maxY = src.height - cropH
+                    val y = ((maxY / 2f) + offsetY * (maxY / 2f)).toInt().coerceIn(0, maxY.coerceAtLeast(0))
+                    val cropped = Bitmap.createBitmap(src, x, y, cropW, cropH)
+                    val file = java.io.File(context.cacheDir, "musa-crop-${System.currentTimeMillis()}.jpg")
+                    java.io.FileOutputStream(file).use {
+                        cropped.compress(Bitmap.CompressFormat.JPEG, 92, it)
+                    }
+                    onCropped(Uri.fromFile(file).toString(), "صورة مقصوصة.jpg")
+                }
+            ) { Text("قص واستخدام") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+@Composable
 private fun CleanMessageComposer(
     colors: HomeColors,
     value: String,
@@ -991,81 +1155,6 @@ private fun CleanMessageComposer(
                 .padding(horizontal = 7.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // زر + السفلي لاختيار النموذج
-            Surface(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = enabled, onClick = onOpenModelPicker)
-                    .semantics { contentDescription = SimpleArabicCopy.MODEL_PICKER_CONTENT_DESC }
-                    .testTag("musa-model-picker-btn"),
-                shape = CircleShape,
-                color = colors.surfaceElevated,
-                border = BorderStroke(0.5.dp, colors.border)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = SimpleArabicCopy.MODEL_PICKER_SYMBOL,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            // حقل كتابة الرسالة النظيف
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 6.dp)
-            ) {
-                if (value.isEmpty()) {
-                    Text(
-                        text = placeholder,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    enabled = enabled,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = colors.textPrimary
-                    ),
-                    cursorBrush = SolidColor(colors.accent),
-                    maxLines = 4,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("musa-message-input")
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // زر الميكروفون
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = enabled, onClick = onMicClick)
-                    .semantics { contentDescription = MIC_CONTENT_DESC }
-                    .testTag("musa-mic-btn"),
-                contentAlignment = Alignment.Center
-            ) {
-                MicrophoneIcon(
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(4.dp))
-
             // أثناء التوليد: زر إيقاف حقيقي يصل للمحرك، لا انتظار صامت.
             // وإلا زر الدردشة الصوتية، ويتحول لزر إرسال عند الكتابة.
             if (isGenerating) {
@@ -1125,6 +1214,83 @@ private fun CleanMessageComposer(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // حقل كتابة الرسالة النظيف
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 6.dp)
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = enabled,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = colors.textPrimary
+                    ),
+                    cursorBrush = SolidColor(colors.accent),
+                    maxLines = 4,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("musa-message-input")
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // زر الميكروفون
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = enabled, onClick = onMicClick)
+                    .semantics { contentDescription = MIC_CONTENT_DESC }
+                    .testTag("musa-mic-btn"),
+                contentAlignment = Alignment.Center
+            ) {
+                MicrophoneIcon(
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // زر + السفلي لاختيار النموذج
+            Surface(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = enabled, onClick = onOpenModelPicker)
+                    .semantics { contentDescription = SimpleArabicCopy.MODEL_PICKER_CONTENT_DESC }
+                    .testTag("musa-model-picker-btn"),
+                shape = CircleShape,
+                color = colors.surfaceElevated,
+                border = BorderStroke(0.5.dp, colors.border)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = SimpleArabicCopy.MODEL_PICKER_SYMBOL,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
         }
     }
 }
@@ -1712,17 +1878,26 @@ private fun ModelPickerDialog(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBubbleRow(
     message: SimpleChatMessage,
     colors: HomeColors
 ) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isFromUser) Arrangement.Start else Arrangement.End
     ) {
         Surface(
-            modifier = Modifier.widthIn(max = 292.dp),
+            modifier = Modifier.widthIn(max = 292.dp)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(message.text))
+                    }
+                )
+                .semantics { contentDescription = "رسالة، ضغطة طويلة للنسخ" },
             shape = RoundedCornerShape(
                 topStart = 18.dp,
                 topEnd = 18.dp,
