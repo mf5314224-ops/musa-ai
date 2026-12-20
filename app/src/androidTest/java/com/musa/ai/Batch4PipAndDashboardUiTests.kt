@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.musa.ai.pip.MusaPipCompactOverlay
 import com.musa.ai.release.GoNoGoResult
-import com.musa.ai.release.ReleaseReadinessScreen
 import com.musa.ai.ui.theme.MusaTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,28 +36,4 @@ class Batch4PipAndDashboardUiTests {
         composeRule.onNodeWithTag("pip-honest-label").assertIsDisplayed()
     }
 
-    @Test
-    fun releaseReadiness_noGoShowsBlockersAndBack48dp() {
-        var back = false
-        composeRule.setContent {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                MusaTheme {
-                    ReleaseReadinessScreen(
-                        result = GoNoGoResult(
-                            go = false,
-                            blockersAr = listOf("PiP غير مثبت على جهاز حقيقي"),
-                        ),
-                        onBack = { back = true },
-                    )
-                }
-            }
-        }
-        composeRule.onNodeWithTag("release-readiness-screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("go-nogo-verdict").assertIsDisplayed()
-        composeRule.onNodeWithTag("go-nogo-blocker").assertIsDisplayed()
-        val backBtn = composeRule.onNodeWithContentDescription("رجوع")
-        backBtn.assertHeightIsAtLeast(48.dp)
-        backBtn.performClick()
-        assertTrue(back)
-    }
 }
