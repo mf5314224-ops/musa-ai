@@ -57,7 +57,7 @@ class OpenAiCompatibleCloudClient(
         while (attempts < MAX_ATTEMPTS) {
             attempts++
             val result = try {
-                generateFn(apiKey, prompt, history, model)
+                if (images.isEmpty()) generateFn(apiKey, prompt, history, model) else generateHttp(apiKey, prompt, history, model, images)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -74,7 +74,7 @@ class OpenAiCompatibleCloudClient(
 
 
     /** SSE streaming: emits content deltas as they arrive. */
-    fun generateStreaming(apiKey: String, modelId: String, prompt: String, history: List<Pair<String,String>>): Flow<String> = flow {
+    fun generateStreaming(apiKey: String, modelId: String, prompt: String, history: List<Pair<String,String>>, images: List<CloudImage> = emptyList()): Flow<String> = flow {
         val model = CloudModels.byId(modelId) ?: return@flow
         if (apiKey.isBlank() || model.provider == CloudProvider.GEMINI) return@flow
         val conn = URL(endpointFor(model.provider)).openConnection() as HttpURLConnection
@@ -82,7 +82,7 @@ class OpenAiCompatibleCloudClient(
         conn.requestMethod = "POST"; conn.setRequestProperty("Content-Type","application/json")
         conn.setRequestProperty("Authorization","Bearer $apiKey"); conn.setRequestProperty("Accept","text/event-stream")
         conn.connectTimeout = 12_000; conn.readTimeout = READ_TIMEOUT_MS; conn.doOutput = true
-        val body = JSONObject(buildRequestJson(model.id,prompt,history)).put("stream",true).toString()
+        val body = JSONObject(buildRequestJson(model.id,prompt,history,images)).put("stream",true).toString()
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         if (conn.responseCode !in 200..299) return@flow
         conn.inputStream.bufferedReader().useLines { lines ->
@@ -114,7 +114,8 @@ class OpenAiCompatibleCloudClient(
         fun buildRequestJson(
             modelId: String,
             prompt: String,
-            history: List<Pair<String, String>>
+            history: List<Pair<String, String>>,
+            images: List<CloudImage> = emptyList()
         ): String {
             val messages = JSONArray()
             messages.put(
@@ -129,7 +130,16 @@ class OpenAiCompatibleCloudClient(
                         .put("content", text)
                 )
             }
-            messages.put(JSONObject().put("role", "user").put("content", prompt))
+            if (images.isEmpty()) {
+                messages.put(JSONObject().put("role", "user").put("content", prompt))
+            } else {
+                val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
+                for (image in images) {
+                    content.put(JSONObject().put("type", "image_url").put("image_url",
+                        JSONObject().put("url", "data:${image.mimeType};base64,${image.base64Data}")))
+                }
+                messages.put(JSONObject().put("role", "user").put("content", content))
+            }
             return JSONObject()
                 .put("model", modelId)
                 .put("messages", messages)
@@ -159,7 +169,8 @@ class OpenAiCompatibleCloudClient(
             apiKey: String,
             prompt: String,
             history: List<Pair<String, String>>,
-            model: CloudModel
+            model: CloudModel,
+            images: List<CloudImage> = emptyList()
         ): Result<String> = withContext(Dispatchers.IO) {
             try {
                 val conn = URL(endpointFor(model.provider))
@@ -173,7 +184,7 @@ class OpenAiCompatibleCloudClient(
                 conn.doOutput = true
                 conn.outputStream.use {
                     it.write(
-                        buildRequestJson(model.id, prompt, history)
+                        buildRequestJson(model.id, prompt, history, images)
                             .toByteArray(Charsets.UTF_8)
                     )
                 }

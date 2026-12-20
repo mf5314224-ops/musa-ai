@@ -201,6 +201,8 @@ object CloudModels {
  * shown to the owner; it never contains a key, a prompt, or a reply.
  */
 sealed class CloudError(val userMessage: String) {
+    /** رسالة خطأ جاهزة من عقد التوليد تصل للمستخدم كما هي. */
+    class Custom(message: String) : CloudError(message)
     object MissingKey : CloudError(CloudModels.MISSING_KEY_MESSAGE)
     object InvalidKey : CloudError("المفتاح غير صالح — أعد إدخال مفتاح Gemini في الإعدادات.")
     object RateLimited : CloudError("وصلتَ إلى حدّ الطلبات — انتظر قليلاً ثم أعد المحاولة.")
@@ -291,12 +293,16 @@ interface StoppableCloudClient {
     fun requestStop()
 }
 
+/** صورة مرفقة تصل للنموذج السحابي فعلًا (base64 + نوعها). */
+data class CloudImage(val mimeType: String, val base64Data: String)
+
 interface CloudModelClient {
     suspend fun generate(
         apiKey: String,
         modelId: String,
         prompt: String,
-        history: List<Pair<String, String>>
+        history: List<Pair<String, String>>,
+        images: List<CloudImage> = emptyList()
     ): CloudCallOutcome
 }
 
@@ -351,7 +357,8 @@ class GeminiCloudModelClient(
         while (attempts < MAX_ATTEMPTS) {
             attempts++
             val result = try {
-                generateFn(apiKey, prompt, history, modelId)
+                if (images.isEmpty()) generateFn(apiKey, prompt, history, modelId)
+                else com.musa.ai.GeminiCloudClient.generate(apiKey, prompt, history, modelId, images)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
