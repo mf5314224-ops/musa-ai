@@ -6,6 +6,8 @@ import com.musa.ai.LlmEngineRepository
 import com.musa.ai.ModelInfo
 import com.musa.ai.cloud.CloudCallOutcome
 import com.musa.ai.cloud.CloudModelClient
+import com.musa.ai.GenStats
+import com.musa.ai.cloud.CloudImage
 import com.musa.ai.cloud.StoppableCloudClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -26,10 +28,20 @@ sealed interface GenerationEvent {
     data class Started(override val requestId: Long) : GenerationEvent
     data class Token(override val requestId: Long, val fullText: String) : GenerationEvent
     data class Thinking(override val requestId: Long, val active: Boolean) : GenerationEvent
-    data class Done(override val requestId: Long, val finalText: String) : GenerationEvent
+    data class Done(
+        override val requestId: Long,
+        val finalText: String,
+        val stats: GenStats? = null,
+        val cloudElapsedMs: Long? = null,
+        val cloudAttempts: Int? = null
+    ) : GenerationEvent
 
     /** [reasonAr] سبب عربي واضح يصل للمستخدم كما هو، لا صمت ولا «تم الإيقاف» غامض. */
-    data class Failed(override val requestId: Long, val reasonAr: String) : GenerationEvent
+    data class Failed(
+        override val requestId: Long, val reasonAr: String, val cause: Throwable? = null,
+        val cloudElapsedMs: Long? = null, val cloudAttempts: Int? = null,
+        val errorType: String? = null
+    ) : GenerationEvent
     data class Stopped(override val requestId: Long) : GenerationEvent
 }
 
@@ -37,7 +49,8 @@ sealed interface GenerationEvent {
 data class GenerationRequest(
     val requestId: Long,
     val prompt: String,
-    val history: List<Pair<String, String>> = emptyList()
+    val history: List<Pair<String, String>> = emptyList(),
+    val images: List<CloudImage> = emptyList()
 )
 
 interface GenerationEngine {
@@ -107,7 +120,8 @@ class LocalGenerationEngine(
                             emit(
                                 GenerationEvent.Done(
                                     request.requestId,
-                                    update.finalText.ifBlank { lastText }
+                                    update.finalText.ifBlank { lastText },
+                                    stats = update.stats
                                 )
                             )
                     }
@@ -119,7 +133,7 @@ class LocalGenerationEngine(
             emit(
                 GenerationEvent.Failed(
                     request.requestId,
-                    "تعذّر توليد الرد على الهاتف: ${e.message ?: "خطأ غير معروف"}"
+                    "تعذّر توليد الرد على الهاتف: ${e.message ?: "خطأ غير معروف"}", cause = e
                 )
             )
         }
@@ -134,7 +148,8 @@ class LocalGenerationEngine(
 class CloudGenerationEngine(
     private val client: CloudModelClient,
     private val apiKey: String,
-    private val modelId: String
+    private val modelId: String,
+    private val streaming: (suspend (String, List<Pair<String, String>>, List<CloudImage>) -> Flow<String>)? = null
 ) : GenerationEngine {
 
     @Volatile
@@ -142,8 +157,23 @@ class CloudGenerationEngine(
 
     override fun events(request: GenerationRequest): Flow<GenerationEvent> = flow {
         emit(GenerationEvent.Started(request.requestId))
+        if (streaming != null) {
+            var acc = ""
+            try {
+                streaming.invoke(request.prompt, request.history, request.images).collect { delta ->
+                    acc += delta
+                    emit(GenerationEvent.Token(request.requestId, acc))
+                }
+            } catch (e: CancellationException) {
+                emit(GenerationEvent.Stopped(request.requestId)); throw e
+            } catch (e: Exception) { /* يسقط للنداء الواحد */ }
+            if (acc.isNotBlank()) {
+                emit(GenerationEvent.Done(request.requestId, acc, cloudAttempts = 1))
+                return@flow
+            }
+        }
         val outcome = try {
-            client.generate(apiKey, modelId, request.prompt, request.history)
+            client.generate(apiKey, modelId, request.prompt, request.history, request.images)
         } catch (e: CancellationException) {
             emit(GenerationEvent.Stopped(request.requestId))
             throw e
@@ -154,9 +184,12 @@ class CloudGenerationEngine(
         }
         when (outcome) {
             is CloudCallOutcome.Success ->
-                emit(GenerationEvent.Done(request.requestId, outcome.text))
+                emit(GenerationEvent.Done(request.requestId, outcome.text,
+                    cloudElapsedMs = outcome.elapsedMs, cloudAttempts = outcome.attempts))
             is CloudCallOutcome.Failure ->
-                emit(GenerationEvent.Failed(request.requestId, outcome.error.userMessage))
+                emit(GenerationEvent.Failed(request.requestId, outcome.error.userMessage,
+                    cloudElapsedMs = outcome.elapsedMs, cloudAttempts = outcome.attempts,
+                    errorType = outcome.error::class.simpleName))
         }
     }
 
