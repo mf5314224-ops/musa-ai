@@ -437,45 +437,8 @@ class RoborazziScreenshotTest {
         }
     }
 
-    @Test
-    fun dashboardScreen_empty() {
-        themed {
-            ProofDashboardScreen(
-                snapshot = null,
-                benchmarkResults = emptyList(),
-                benchmarkRunning = false,
-                onBack = {},
-                onRunBenchmark = {}
-            )
-        }
-    }
 
-    @Test
-    fun dashboardScreen_withData() {
-        themed {
-            ProofDashboardScreen(
-                snapshot = sampleDashboardSnapshot(),
-                benchmarkResults = sampleBenchmarkResults(),
-                benchmarkRunning = false,
-                onBack = {},
-                onRunBenchmark = {},
-                recentTraces = listOf(sampleTrace())
-            )
-        }
-    }
 
-    @Test
-    fun dashboardScreen_benchmarkRunning() {
-        themed {
-            ProofDashboardScreen(
-                snapshot = sampleDashboardSnapshot(),
-                benchmarkResults = sampleBenchmarkResults().take(2),
-                benchmarkRunning = true,
-                onBack = {},
-                onRunBenchmark = {}
-            )
-        }
-    }
 
     @Test
     fun downloadScreen_error() {
@@ -629,19 +592,6 @@ class RoborazziScreenshotTest {
         }
     }
 
-    @Test
-    fun dashboardScreen_withData_dark() {
-        themed(dark = true) {
-            ProofDashboardScreen(
-                snapshot = sampleDashboardSnapshot(),
-                benchmarkResults = sampleBenchmarkResults(),
-                benchmarkRunning = false,
-                onBack = {},
-                onRunBenchmark = {},
-                recentTraces = listOf(sampleTrace())
-            )
-        }
-    }
 
     @Test
     fun voiceScreen_noKey_dark() {

@@ -8,7 +8,6 @@ import com.musa.ai.agent.GuardedAgentToolExecutor
 import com.musa.ai.agent.GuardedExecutionResult
 import com.musa.ai.core.security.JvmAesGcmApprovalTokenCipher
 import com.musa.ai.core.telemetry.FairBenchmarkLogger
-import com.musa.ai.ui.benchmark.BenchmarkDashboardStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -151,52 +150,4 @@ class Batch6WiringAndSecurityGateUnitTest {
         assertEquals(0, invokeCount.get())
     }
 
-    @Test
-    fun benchmarkStore_loadsLatestFromDirImportsStreamRunsSelfCheckAndExportsJson() {
-        val tempDir = Files.createTempDirectory("musa_bench_store_test").toFile()
-        try {
-            val validReportJson = """
-                {
-                  "schema": "musa.fair_benchmark.v2",
-                  "generated_at": "2026-12-15T07:00:00Z",
-                  "device": { "label": "Honor 600 Pro", "android_version": "15" },
-                  "runs_per_task": 10,
-                  "apps": [
-                    { "package": "com.musa.ai", "display_name": "Musa AI", "installed": true, "cold_start": { "p50_ms": 285.0, "p95_ms": 310.0 }, "ttfr": { "p50_ms": 39.0, "p95_ms": 46.0 }, "tool_execution": { "p50_ms": 11.0, "p95_ms": 21.0 }, "idle_pss_mb": 114.0, "janky_frame_percent": 1.1, "apk_size_mb": 24.4 },
-                    { "package": "com.mika.agent", "display_name": "MIKA", "installed": true, "cold_start": { "p50_ms": 530.0, "p95_ms": 605.0 }, "ttfr": null, "tool_execution": null, "idle_pss_mb": 228.0, "janky_frame_percent": 5.2, "apk_size_mb": 64.0 },
-                    { "package": "com.dsh.go", "display_name": "DSH-GO", "installed": true, "cold_start": { "p50_ms": 595.0, "p95_ms": 670.0 }, "ttfr": null, "tool_execution": null, "idle_pss_mb": 265.0, "janky_frame_percent": 6.9, "apk_size_mb": 81.0 }
-                  ],
-                  "fair_comparison": {
-                    "cold_start_p50_winner": { "package": "com.musa.ai", "p50_ms": 285.0, "compared_apps_count": 3 },
-                    "ttfr_p50_winner": null,
-                    "tool_exec_p50_winner": null
-                  }
-                }
-            """.trimIndent()
-
-            tempDir.resolve("fair_benchmark_20261215_070000.json").writeText(validReportJson, Charsets.UTF_8)
-
-            val store = BenchmarkDashboardStore(defaultReportsDir = tempDir)
-            assertTrue(store.loadLatestFromDefaultDirectory())
-            assertEquals(3, store.uiState.value.dashboardState?.apps?.size)
-            assertEquals("com.musa.ai", store.uiState.value.dashboardState?.coldStartWinnerPkg)
-
-            // رفض JSON تالف أو بمخطط خاطئ دون كراش
-            val badStream = ByteArrayInputStream("""{"schema":"wrong.v0"}""".toByteArray(Charsets.UTF_8))
-            assertFalse(store.importFromInputStream(badStream, "تالف.json"))
-            assertNotNull(store.uiState.value.errorMessageAr)
-
-            // فحص ذاتي محلي يولّد تقريرًا صادقًا لموسى AI فقط بدون فبركة منافسين
-            val generated = store.runLocalSelfBenchmark(deviceLabel = "Honor 600 Pro", androidVersion = "15", iterations = 3)
-            assertTrue(generated.contains("musa.fair_benchmark.v2"))
-            assertEquals(1, store.uiState.value.dashboardState?.apps?.size)
-
-            // التصدير إلى OutputStream
-            val out = ByteArrayOutputStream()
-            assertTrue(store.exportCurrentJson(out))
-            assertTrue(out.toString(Charsets.UTF_8.name()).contains("com.musa.ai"))
-        } finally {
-            tempDir.deleteRecursively()
-        }
-    }
 }

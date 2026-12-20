@@ -58,6 +58,14 @@ class ChatIntentRouterTest {
     }
 
     @Test
+    fun pureGreeting_goesDirectChatNeverTimeTask() {
+        // Regression 2026-12-19: «اهلا» was routed to a time task.
+        assertEquals(TurnIntent.CHAT, planner.classifyTurn("اهلا"))
+        assertEquals(TurnIntent.CHAT, planner.classifyTurn("أهلاً!"))
+        assertEquals(TurnIntent.CHAT, planner.classifyTurn("السلام عليكم"))
+    }
+
+    @Test
     fun chatMentioningNumbersWithoutCalculation_goesDirectChat() {
         // A year and a plain number are not a calculation: no operator,
         // no percent marker, no calculation word.
