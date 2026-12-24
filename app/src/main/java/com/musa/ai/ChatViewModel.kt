@@ -43,6 +43,7 @@ import com.musa.ai.cloud.OpenAiCompatibleCloudClient
 import com.musa.ai.cloud.StoppableCloudClient
 import com.musa.ai.agent.CloudPlanner
 import com.musa.ai.agent.LocalPlanExecutor
+import com.musa.ai.agent.screenmap.ScreenMapStores
 import com.musa.ai.agent.PlanStep
 import com.musa.ai.generation.GenerationTurnOwner
 import com.musa.ai.ui.home.RealAgentActionBridge
@@ -270,6 +271,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val chatHistory: ChatHistoryStore =
         (application as? MusaApplication)?.chatHistoryStore ?: ChatHistoryStore(ledger)
     private val planner = Planner()
+
+    // Stage-1 screen-map (Sico-GUI): on-device experience memory fed
+    // by verified plan steps. Lazy so plain-Application tests that
+    // never run a phone plan never touch the file.
+    private val screenMap by lazy {
+        ScreenMapStores.get(getApplication<Application>())
+    }
 
     private var nextId = 1L
 
@@ -1505,7 +1513,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         pendingPlanSteps = emptyList()
         runPlanJob("كمل") {
             val result = withContext(Dispatchers.IO) {
-                LocalPlanExecutor(bridge).executePlan(steps, approvedDangerous = true)
+                LocalPlanExecutor(bridge, screenMap)
+                    .executePlan(steps, approvedDangerous = true)
             }
             if (result.awaitingApproval) pendingPlanSteps = result.remainingSteps
             result.text
@@ -1578,7 +1587,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return "مش فاهم المهمة كفاية عشان أنفذها صح. وضحلي عاوز إيه بالظبط؟"
         }
         val result = withContext(Dispatchers.IO) {
-            LocalPlanExecutor(bridge).executePlan(steps)
+            LocalPlanExecutor(bridge, screenMap).executePlan(steps)
         }
         if (result.awaitingApproval) {
             pendingPlanSteps = result.remainingSteps

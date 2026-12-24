@@ -63,6 +63,20 @@ const val CHAT_SYSTEM_PROMPT =
         "أجب عن الأسئلة العامة والمعرفية من معرفتك مباشرة — أنت تعرف الإجابات العامة مثل عواصم الدول والحقائق المشهورة. " +
         "لو مش متأكد من إجابة قل ذلك بصراحة ولا تخترع معلومات."
 
+/**
+ * Cloud system prompt. NEVER reuse the local SYSTEM_PROMPT here:
+ * it tells the model it runs fully on the phone without internet,
+ * which made Gemini 3.5 Flash-Lite (cloud, selected) answer a
+ * weather question by claiming it is local and offline
+ * (Mahmoud's screenshot, 2026-12-24).
+ */
+const val CLOUD_SYSTEM_PROMPT =
+    "أنت موسى، مساعد ذكي لمحمود تعمل كنموذج سحابي عبر الإنترنت. " +
+        "أنت لست نموذجًا محليًا على الهاتف، فلا تقل أبدًا إنك تعمل محليًا أو بدون إنترنت. " +
+        "أجب بالعربية المصرية المبسطة، باختصار ووضوح. " +
+        "أجب عن الأسئلة العامة والمعرفية من معرفتك مباشرة. " +
+        "لو مش متأكد من إجابة قل ذلك بصراحة ولا تخترع معلومات."
+
 /** Which conversation the cached LiteRT-LM Conversation was built for (Correction B). */
 enum class ConversationMode { CHAT, AGENT }
 
@@ -1223,7 +1237,7 @@ object GeminiCloudClient {
                 "systemInstruction",
                 JSONObject().put(
                     "parts",
-                    JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT))
+                    JSONArray().put(JSONObject().put("text", CLOUD_SYSTEM_PROMPT))
                 )
             )
             .put(

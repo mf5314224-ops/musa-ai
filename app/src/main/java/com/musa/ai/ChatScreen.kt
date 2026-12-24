@@ -234,7 +234,7 @@ fun ChatScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                     BlueprintGlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "أهلاً! أنا موسى، مساعدك الذكي — أعمل على هاتفك نفسه، بدون إنترنت.\n\nاسألني أي سؤال، أو جرّب: «احسب 15% من 850» أو «الساعة كام دلوقتي؟»",
+                        text = "أهلاً! أنا موسى، مساعدك الذكي.\n\nاسألني أي سؤال، أو جرّب: «الطقس في القاهرة» أو «الساعة كام دلوقتي؟»",
                         fontSize = 16.sp,
                         color = MusaPrimary,
                         modifier = Modifier.padding(16.dp)

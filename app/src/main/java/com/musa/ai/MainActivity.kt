@@ -12,6 +12,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -219,6 +223,28 @@ fun MusaApp() {
     }
     val guardedAgentRunnerBridge = remember(guardedToolExecutor, guardedAccessibilityExecutor) {
         GuardedAgentRunnerBridge(guardedToolExecutor, guardedAccessibilityExecutor)
+    }
+    // Stage 2 shadow trial: suggestion only, Mahmoud approves each
+    // step, local text model (not Sico-GUI vision), no screenshots.
+    val shadowAppContext = LocalContext.current.applicationContext
+    val shadowTrialController = remember(guardedAccessibilityExecutor) {
+        val repository = (shadowAppContext as? MusaApplication)?.llmRepository
+            ?: LlmEngineRepository(shadowAppContext)
+        com.musa.ai.shadow.ShadowTrialController(
+            com.musa.ai.shadow.AccessibilityShadowScreenSource(),
+            com.musa.ai.shadow.LocalCatalogShadowClient(shadowAppContext, repository),
+            com.musa.ai.shadow.GuardedShadowStepExecutor(
+                guardedAccessibilityExecutor,
+                displaySizeProvider = {
+                    val metrics = shadowAppContext.resources.displayMetrics
+                    metrics.widthPixels to metrics.heightPixels
+                },
+                foregroundPackageProvider = {
+                    com.musa.ai.control.MusaAccessibilityService
+                        .instance?.currentPackage() ?: "unknown"
+                }
+            )
+        )
     }
     LaunchedEffect(vm, guardedToolExecutor, guardedAgentRunnerBridge) {
         vm.attachGuardedToolExecutor(guardedToolExecutor)
@@ -574,6 +600,19 @@ fun MusaApp() {
                             forceSettings = ui.showSettings,
                             onDestinationSettingsChange = { vm.toggleSettings(it) }
                         )
+                    }
+                    if (ui.showSettings) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            com.musa.ai.shadow.ShadowTrialCard(
+                                controller = shadowTrialController,
+                                modifier = Modifier
+                                    .heightIn(max = 420.dp)
+                                    .verticalScroll(rememberScrollState())
+                            )
+                        }
                     }
                 }
             }
