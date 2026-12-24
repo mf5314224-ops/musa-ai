@@ -123,6 +123,8 @@ interface RealAgentActionBridge {
     fun openApp(packageName: String): Boolean
     fun openAppByName(query: String): Pair<Boolean, String> = false to "البحث عن التطبيقات غير متاح."
     fun readScreenTexts(): List<String> = emptyList()
+    /** Foreground package for the stage-1 screen-map; null if unknown. */
+    fun currentPackageName(): String? = null
     fun tapAt(x: Float, y: Float): Boolean
     fun typeIntoFirstEditable(text: String): Boolean
     fun tapByText(text: String): Boolean = false
@@ -157,6 +159,9 @@ class AccessibilityRealAgentActionBridge(
 
     override fun readScreenTexts(): List<String> =
         MusaAccessibilityService.connectedInstance?.readCurrentScreenTexts() ?: emptyList()
+
+    override fun currentPackageName(): String? =
+        MusaAccessibilityService.connectedInstance?.currentPackage()
 
     override fun openAppByName(query: String): Pair<Boolean, String> {
         val ctx = appContext ?: return false to "لا يوجد سياق للبحث في التطبيقات."
