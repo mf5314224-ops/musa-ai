@@ -218,9 +218,13 @@ class ScreenMapStore(
         edges[key] = ScreenEdge(
             fromFingerprint = from,
             action = action,
-            // A later success learns the destination; a failure keeps
+            // Only a success learns the destination; a failure keeps
             // the destination an earlier success already proved.
-            toFingerprint = to ?: old?.toFingerprint,
+            toFingerprint = if (observation.success) {
+                to ?: old?.toFingerprint
+            } else {
+                old?.toFingerprint
+            },
             successCount = (old?.successCount ?: 0) + if (observation.success) 1 else 0,
             failureCount = (old?.failureCount ?: 0) + if (observation.success) 0 else 1,
             firstSeenMs = old?.firstSeenMs ?: now,
