@@ -195,6 +195,10 @@ class GeminiCloudClientTest {
         assertTrue(json.contains("مرحباً"))
         assertTrue(json.contains("موسى"))
         assertTrue(json.contains("generationConfig"))
+        // Regression 2026-12-24: cloud request must never carry the
+        // local persona claiming on-phone/no-internet operation.
+        assertTrue(json.contains("نموذج سحابي"))
+        assertTrue(!json.contains("يعمل بالكامل على هاتف المستخدم نفسه بدون إنترنت"))
     }
 
     @Test
