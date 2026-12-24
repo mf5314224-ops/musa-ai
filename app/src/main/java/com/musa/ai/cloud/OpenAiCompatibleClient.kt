@@ -122,7 +122,7 @@ class OpenAiCompatibleCloudClient(
             messages.put(
                 JSONObject()
                     .put("role", "system")
-                    .put("content", "أنت موسى، مساعد ذكي يرد بالعربية بوضوح وإيجاز.")
+                    .put("content", com.musa.ai.CLOUD_SYSTEM_PROMPT)
             )
             for ((role, text) in history) {
                 messages.put(
