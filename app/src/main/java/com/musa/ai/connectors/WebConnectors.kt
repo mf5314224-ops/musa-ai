@@ -20,6 +20,19 @@ object WebConnectors {
 
     fun parseQuery(text: String): Query? {
         val t = text.trim()
+        // سؤال الطقس بصيغ طبيعية: «ما هو الطقس في أسوان»،
+        // «إيه الجو في القاهرة النهاردة؟» — مش بس بداية الجملة.
+        // قبل الإصلاح كانت الصيغة دي بتعدي للنموذج فيدّعي إنه
+        // محلي ومفيش نت بدل ما توصل لوصلة الطقس الحقيقية.
+        val weatherIn = Regex("""(?:الطقس|طقس|الجو|جو)\s+في\s+(.+)""")
+        weatherIn.find(t)?.let { m ->
+            val city = m.groupValues[1].trim()
+                .trim('؟', '?', '.', '!', '،')
+                .removeSuffix(" النهاردة").removeSuffix(" النهارده")
+                .removeSuffix(" اليوم").removeSuffix(" دلوقتي")
+                .removeSuffix(" دلوقت").trim()
+            if (city.isNotEmpty()) return Query.Weather(city)
+        }
         val weatherPrefixes = listOf("الطقس في ", "طقس ", "الجو في ", "جو ")
         for (p in weatherPrefixes) {
             if (t.startsWith(p)) {
