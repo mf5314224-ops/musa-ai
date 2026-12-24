@@ -1,5 +1,9 @@
 package com.musa.ai.agent
 
+import com.musa.ai.agent.screenmap.ScreenAction
+import com.musa.ai.agent.screenmap.ScreenActionKind
+import com.musa.ai.agent.screenmap.ScreenMapRecorder
+import com.musa.ai.agent.screenmap.ScreenObservation
 import com.musa.ai.ui.home.RealAgentActionBridge
 
 /** خطوة 1+2: السحابي يخطط مرة، والتنفيذ محلي على التليفون. */
@@ -73,7 +77,47 @@ data class PlanExecutionResult(
     val verificationFailed: Boolean = false
 )
 
-class LocalPlanExecutor(private val bridge: RealAgentActionBridge) {
+class LocalPlanExecutor(
+    private val bridge: RealAgentActionBridge,
+    /**
+     * Stage-1 screen-map (Sico-GUI): when present, every executed and
+     * verified step is recorded on-device (screen fingerprint, action,
+     * destination, success/failure). Null = old behaviour, no recording
+     * and no extra screen reads. Recording can never break execution.
+     */
+    private val screenMap: ScreenMapRecorder? = null
+) {
+    private fun recordStep(
+        beforePackage: String?,
+        beforeTexts: List<String>,
+        action: ScreenAction,
+        success: Boolean,
+        failureCode: String? = null,
+        afterTexts: List<String>? = null
+    ) {
+        val recorder = screenMap ?: return
+        try {
+            recorder.record(
+                ScreenObservation(
+                    packageName = beforePackage,
+                    visibleTexts = beforeTexts,
+                    action = action,
+                    destinationPackageName = bridge.currentPackageName(),
+                    destinationTexts = afterTexts ?: bridge.readScreenTexts(),
+                    success = success,
+                    failureCode = failureCode
+                )
+            )
+        } catch (e: Exception) {
+            // Experience memory is best-effort only.
+        }
+    }
+
+    /** Screen snapshot for recording; empty when recording is off. */
+    private fun snapshot(): Pair<String?, List<String>> =
+        if (screenMap == null) null to emptyList()
+        else bridge.currentPackageName() to bridge.readScreenTexts()
+
     private val blocked = listOf("كلمة المرور", "رمز التحقق", "password", "otp")
     private val dangerous = listOf("إرسال", "ابعت", "أرسل", "send", "دفع", "شراء", "تحويل", "حذف", "مسح", "delete")
 
@@ -102,9 +146,22 @@ class LocalPlanExecutor(private val bridge: RealAgentActionBridge) {
                 is PlanStep.OpenApp -> {
                     if (blocked.any { step.target.contains(it, true) })
                         return PlanExecutionResult("ممنوع تنفيذ كلمات المرور أو أكواد التحقق.")
+                    val (beforePkg, beforeTexts) = snapshot()
                     val (ok, msg) = bridge.openAppByName(step.target)
-                    if (!ok) return PlanExecutionResult((log + msg).joinToString("\n"))
+                    if (!ok) {
+                        recordStep(
+                            beforePkg, beforeTexts,
+                            ScreenAction(ScreenActionKind.OPEN_APP, step.target),
+                            success = false, failureCode = "OPEN_FAILED"
+                        )
+                        return PlanExecutionResult((log + msg).joinToString("\n"))
+                    }
                     Thread.sleep(1500)
+                    recordStep(
+                        beforePkg, beforeTexts,
+                        ScreenAction(ScreenActionKind.OPEN_APP, step.target),
+                        success = true
+                    )
                     log.add(msg)
                 }
                 is PlanStep.Tap -> {
@@ -121,50 +178,96 @@ class LocalPlanExecutor(private val bridge: RealAgentActionBridge) {
                         }
                         approvalLeft = false
                     }
+                    val beforePkg = bridge.currentPackageName()
                     val before = bridge.readScreenTexts()
-                    if (!bridge.tapByText(step.text))
+                    if (!bridge.tapByText(step.text)) {
+                        recordStep(
+                            beforePkg, before,
+                            ScreenAction(ScreenActionKind.TAP, step.text),
+                            success = false, failureCode = "NOT_FOUND",
+                            afterTexts = before
+                        )
                         return PlanExecutionResult(
                             text = (log + "ملقيتش «${step.text}» على الشاشة.").joinToString("\n"),
                             remainingSteps = rest,
                             verificationFailed = true
                         )
+                    }
                     Thread.sleep(900)
                     val after = bridge.readScreenTexts()
                     if (before.isNotEmpty() && after.isNotEmpty() && before == after) {
+                        recordStep(
+                            beforePkg, before,
+                            ScreenAction(ScreenActionKind.TAP, step.text),
+                            success = false, failureCode = "NO_CHANGE",
+                            afterTexts = after
+                        )
                         return PlanExecutionResult(
                             text = (log + "دوست «${step.text}» بس الشاشة متغيرتش.").joinToString("\n"),
                             remainingSteps = steps.drop(index + 1),
                             verificationFailed = true
                         )
                     }
+                    recordStep(
+                        beforePkg, before,
+                        ScreenAction(ScreenActionKind.TAP, step.text),
+                        success = true, afterTexts = after
+                    )
                     log.add("دوست «${step.text}».")
                 }
                 is PlanStep.TypeText -> {
                     if (blocked.any { step.text.contains(it, true) })
                         return PlanExecutionResult("ممنوع كتابة كلمات المرور أو أكواد التحقق.")
-                    if (!bridge.typeIntoFirstEditable(step.text))
+                    val (beforePkg, beforeTexts) = snapshot()
+                    if (!bridge.typeIntoFirstEditable(step.text)) {
+                        // No target label: typed text is never recorded.
+                        recordStep(
+                            beforePkg, beforeTexts,
+                            ScreenAction(ScreenActionKind.TYPE),
+                            success = false, failureCode = "NO_FIELD",
+                            afterTexts = beforeTexts
+                        )
                         return PlanExecutionResult(
                             text = (log + "ملقيتش خانة كتابة.").joinToString("\n"),
                             remainingSteps = rest,
                             verificationFailed = true
                         )
+                    }
                     Thread.sleep(600)
                     val screen = bridge.readScreenTexts()
                     val probe = step.text.trim().split(" ").firstOrNull().orEmpty()
                     if (screen.isNotEmpty() && probe.isNotEmpty() &&
                         screen.none { it.contains(probe, ignoreCase = true) }
                     ) {
+                        recordStep(
+                            beforePkg, beforeTexts,
+                            ScreenAction(ScreenActionKind.TYPE),
+                            success = false, failureCode = "NOT_VISIBLE",
+                            afterTexts = screen
+                        )
                         return PlanExecutionResult(
                             text = (log + "كتبت «${step.text}» بس مش ظاهر على الشاشة.").joinToString("\n"),
                             remainingSteps = steps.drop(index + 1),
                             verificationFailed = true
                         )
                     }
+                    recordStep(
+                        beforePkg, beforeTexts,
+                        ScreenAction(ScreenActionKind.TYPE),
+                        success = true, afterTexts = screen
+                    )
                     log.add("كتبت «${step.text}».")
                 }
                 PlanStep.Scroll -> {
-                    bridge.scrollDown()
+                    val (beforePkg, beforeTexts) = snapshot()
+                    val scrolled = bridge.scrollDown()
                     Thread.sleep(600)
+                    recordStep(
+                        beforePkg, beforeTexts,
+                        ScreenAction(ScreenActionKind.SCROLL),
+                        success = scrolled,
+                        failureCode = if (scrolled) null else "SCROLL_FAILED"
+                    )
                     log.add("مررت الشاشة.")
                 }
                 PlanStep.Wait -> {
