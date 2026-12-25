@@ -303,9 +303,13 @@ interface CloudModelClient {
         prompt: String,
         history: List<Pair<String, String>>,
         images: List<CloudImage> = emptyList(),
-        // Model-driven tools (get_weather/search_wikipedia) offered
-        // to the model on the chat path only; empty = plain chat.
-        webTools: Set<String> = emptySet()
+        // Model-driven tools (get_weather/search_wikipedia/
+        // run_phone_task) offered to the model on the chat path
+        // only; empty = plain chat.
+        webTools: Set<String> = emptySet(),
+        // Guarded phone-task executor; null = run_phone_task is
+        // refused locally even if the model asks for it.
+        phoneTaskHandler: com.musa.ai.connectors.PhoneTaskHandler? = null
     ): CloudCallOutcome
 }
 
@@ -347,7 +351,8 @@ class GeminiCloudModelClient(
         prompt: String,
         history: List<Pair<String, String>>,
         images: List<CloudImage>,
-        webTools: Set<String>
+        webTools: Set<String>,
+        phoneTaskHandler: com.musa.ai.connectors.PhoneTaskHandler?
     ): CloudCallOutcome {
         val startMs = System.currentTimeMillis()
         val elapsed = { System.currentTimeMillis() - startMs }
@@ -363,7 +368,7 @@ class GeminiCloudModelClient(
             attempts++
             val result = try {
                 if (images.isEmpty() && webTools.isEmpty()) generateFn(apiKey, prompt, history, modelId)
-                else com.musa.ai.GeminiCloudClient.generate(apiKey, prompt, history, modelId, images, webTools)
+                else com.musa.ai.GeminiCloudClient.generate(apiKey, prompt, history, modelId, images, webTools, phoneTaskHandler)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

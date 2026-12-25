@@ -43,7 +43,8 @@ class OpenAiCompatibleCloudClient(
         prompt: String,
         history: List<Pair<String, String>>,
         images: List<CloudImage>,
-        webTools: Set<String>
+        webTools: Set<String>,
+        phoneTaskHandler: com.musa.ai.connectors.PhoneTaskHandler?
     ): CloudCallOutcome {
         val startMs = System.currentTimeMillis()
         val elapsed = { System.currentTimeMillis() - startMs }
@@ -59,7 +60,7 @@ class OpenAiCompatibleCloudClient(
         while (attempts < MAX_ATTEMPTS) {
             attempts++
             val result = try {
-                if (images.isEmpty() && webTools.isEmpty()) generateFn(apiKey, prompt, history, model) else generateHttp(apiKey, prompt, history, model, images, webTools)
+                if (images.isEmpty() && webTools.isEmpty()) generateFn(apiKey, prompt, history, model) else generateHttp(apiKey, prompt, history, model, images, webTools, phoneTaskHandler)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -167,6 +168,20 @@ class OpenAiCompatibleCloudClient(
             if (defs.isNotEmpty()) {
                 val tools = JSONArray()
                 for (def in defs) {
+                    val properties = JSONObject()
+                    val required = JSONArray()
+                    for (param in def.params) {
+                        val prop = JSONObject()
+                            .put("type", "string")
+                            .put("description", param.description)
+                        param.enumValues?.let { values ->
+                            val enumArray = JSONArray()
+                            values.forEach { enumArray.put(it) }
+                            prop.put("enum", enumArray)
+                        }
+                        properties.put(param.name, prop)
+                        if (param.required) required.put(param.name)
+                    }
                     tools.put(
                         JSONObject()
                             .put("type", "function")
@@ -179,16 +194,8 @@ class OpenAiCompatibleCloudClient(
                                         "parameters",
                                         JSONObject()
                                             .put("type", "object")
-                                            .put(
-                                                "properties",
-                                                JSONObject().put(
-                                                    def.paramName,
-                                                    JSONObject()
-                                                        .put("type", "string")
-                                                        .put("description", def.paramDescription)
-                                                )
-                                            )
-                                            .put("required", JSONArray().put(def.paramName))
+                                            .put("properties", properties)
+                                            .put("required", required)
                                     )
                             )
                     )
@@ -214,7 +221,15 @@ class OpenAiCompatibleCloudClient(
         }
 
         /** One model-requested tool call from a chat-completions reply. */
-        data class ToolCall(val id: String, val name: String, val argument: String)
+        data class ToolCall(
+            val id: String,
+            val name: String,
+            val args: Map<String, String> = emptyMap()
+        ) {
+            val argument: String
+                get() = com.musa.ai.connectors.ModelTools.def(name)
+                    ?.let { args[it.paramName] } ?: args.values.firstOrNull() ?: ""
+        }
 
         fun parseToolCalls(json: String): List<ToolCall> {
             val choices = JSONObject(json).optJSONArray("choices") ?: return emptyList()
@@ -229,16 +244,18 @@ class OpenAiCompatibleCloudClient(
                 val name = fn.optString("name", "")
                 if (name.isEmpty()) continue
                 val argsRaw = fn.optString("arguments", "")
-                val args = runCatching { JSONObject(argsRaw) }.getOrNull()
-                val def = com.musa.ai.connectors.ModelTools.ALL
-                    .firstOrNull { it.name == name }
-                val argument = when {
-                    args == null -> argsRaw.trim()
-                    def != null -> args.optString(def.paramName, "")
-                    else -> args.keys().asSequence().firstOrNull()
-                        ?.let { args.optString(it, "") } ?: ""
+                val argsJson = runCatching { JSONObject(argsRaw) }.getOrNull()
+                val args = mutableMapOf<String, String>()
+                if (argsJson != null) {
+                    argsJson.keys().forEach { key ->
+                        args[key] = argsJson.optString(key, "")
+                    }
+                } else if (argsRaw.isNotBlank()) {
+                    // Non-JSON arguments: keep as the primary argument.
+                    val def = com.musa.ai.connectors.ModelTools.def(name)
+                    if (def != null) args[def.paramName] = argsRaw.trim()
                 }
-                calls.add(ToolCall(call.optString("id", "call_$i"), name, argument))
+                calls.add(ToolCall(call.optString("id", "call_$i"), name, args))
             }
             return calls
         }
@@ -262,7 +279,8 @@ class OpenAiCompatibleCloudClient(
             history: List<Pair<String, String>>,
             model: CloudModel,
             images: List<CloudImage> = emptyList(),
-            webTools: Set<String> = emptySet()
+            webTools: Set<String> = emptySet(),
+            phoneTaskHandler: com.musa.ai.connectors.PhoneTaskHandler? = null
         ): Result<String> = withContext(Dispatchers.IO) {
             try {
                 val body = buildRequestBody(model.id, prompt, history, images, webTools)
@@ -284,6 +302,10 @@ class OpenAiCompatibleCloudClient(
                     throw e
                 }
                 // Model-driven tool loop, at most MAX_TOOL_ROUNDS.
+                // One PhoneTaskGuard per user message caps
+                // run_phone_task at one call; denial / awaiting
+                // approval ends the loop immediately.
+                val guard = com.musa.ai.connectors.PhoneTaskGuard()
                 var rounds = 0
                 while (rounds < com.musa.ai.connectors.ModelTools.MAX_TOOL_ROUNDS) {
                     val calls = parseToolCalls(reply)
@@ -292,9 +314,14 @@ class OpenAiCompatibleCloudClient(
                     val messages = body.getJSONArray("messages")
                     assistantMessageOf(reply)?.let { messages.put(it) }
                     for (call in calls) {
-                        val result = com.musa.ai.connectors.ModelTools
-                            .execute(call.name, call.argument)
-                        messages.put(toolResultMessage(call.id, result))
+                        val outcome = com.musa.ai.connectors.ModelTools
+                            .execute(call.name, call.args, guard, phoneTaskHandler)
+                        if (outcome.endLoop) {
+                            return@withContext Result.success(
+                                outcome.userText ?: outcome.resultText
+                            )
+                        }
+                        messages.put(toolResultMessage(call.id, outcome.resultText))
                     }
                     if (rounds >= com.musa.ai.connectors.ModelTools.MAX_TOOL_ROUNDS) {
                         body.put("tool_choice", "none")
