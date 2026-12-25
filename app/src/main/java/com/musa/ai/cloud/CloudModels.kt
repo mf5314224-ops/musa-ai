@@ -302,7 +302,10 @@ interface CloudModelClient {
         modelId: String,
         prompt: String,
         history: List<Pair<String, String>>,
-        images: List<CloudImage> = emptyList()
+        images: List<CloudImage> = emptyList(),
+        // Model-driven tools (get_weather/search_wikipedia) offered
+        // to the model on the chat path only; empty = plain chat.
+        webTools: Set<String> = emptySet()
     ): CloudCallOutcome
 }
 
@@ -343,7 +346,8 @@ class GeminiCloudModelClient(
         modelId: String,
         prompt: String,
         history: List<Pair<String, String>>,
-        images: List<CloudImage>
+        images: List<CloudImage>,
+        webTools: Set<String>
     ): CloudCallOutcome {
         val startMs = System.currentTimeMillis()
         val elapsed = { System.currentTimeMillis() - startMs }
@@ -358,8 +362,8 @@ class GeminiCloudModelClient(
         while (attempts < MAX_ATTEMPTS) {
             attempts++
             val result = try {
-                if (images.isEmpty()) generateFn(apiKey, prompt, history, modelId)
-                else com.musa.ai.GeminiCloudClient.generate(apiKey, prompt, history, modelId, images)
+                if (images.isEmpty() && webTools.isEmpty()) generateFn(apiKey, prompt, history, modelId)
+                else com.musa.ai.GeminiCloudClient.generate(apiKey, prompt, history, modelId, images, webTools)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

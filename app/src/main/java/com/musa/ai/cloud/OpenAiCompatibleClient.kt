@@ -42,7 +42,8 @@ class OpenAiCompatibleCloudClient(
         modelId: String,
         prompt: String,
         history: List<Pair<String, String>>,
-        images: List<CloudImage>
+        images: List<CloudImage>,
+        webTools: Set<String>
     ): CloudCallOutcome {
         val startMs = System.currentTimeMillis()
         val elapsed = { System.currentTimeMillis() - startMs }
@@ -58,7 +59,7 @@ class OpenAiCompatibleCloudClient(
         while (attempts < MAX_ATTEMPTS) {
             attempts++
             val result = try {
-                if (images.isEmpty()) generateFn(apiKey, prompt, history, model) else generateHttp(apiKey, prompt, history, model, images)
+                if (images.isEmpty() && webTools.isEmpty()) generateFn(apiKey, prompt, history, model) else generateHttp(apiKey, prompt, history, model, images, webTools)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -116,8 +117,22 @@ class OpenAiCompatibleCloudClient(
             modelId: String,
             prompt: String,
             history: List<Pair<String, String>>,
-            images: List<CloudImage> = emptyList()
-        ): String {
+            images: List<CloudImage> = emptyList(),
+            webTools: Set<String> = emptySet()
+        ): String = buildRequestBody(modelId, prompt, history, images, webTools).toString()
+
+        /**
+         * When [webTools] is non-empty the model itself decides
+         * whether to call get_weather / search_wikipedia
+         * (tools/tool_calls) — any phrasing, no regex routing.
+         */
+        fun buildRequestBody(
+            modelId: String,
+            prompt: String,
+            history: List<Pair<String, String>>,
+            images: List<CloudImage> = emptyList(),
+            webTools: Set<String> = emptySet()
+        ): JSONObject {
             val messages = JSONArray()
             messages.put(
                 JSONObject()
@@ -141,14 +156,46 @@ class OpenAiCompatibleCloudClient(
                 }
                 messages.put(JSONObject().put("role", "user").put("content", content))
             }
-            return JSONObject()
+            val body = JSONObject()
                 .put("model", modelId)
                 .put("messages", messages)
                 // Reasoning models (gpt-oss) spend tokens thinking
                 // before answering; 1024 can end before any reply.
                 .put("max_tokens", 2048)
                 .put("temperature", 0.7)
-                .toString()
+            val defs = com.musa.ai.connectors.ModelTools.defs(webTools)
+            if (defs.isNotEmpty()) {
+                val tools = JSONArray()
+                for (def in defs) {
+                    tools.put(
+                        JSONObject()
+                            .put("type", "function")
+                            .put(
+                                "function",
+                                JSONObject()
+                                    .put("name", def.name)
+                                    .put("description", def.description)
+                                    .put(
+                                        "parameters",
+                                        JSONObject()
+                                            .put("type", "object")
+                                            .put(
+                                                "properties",
+                                                JSONObject().put(
+                                                    def.paramName,
+                                                    JSONObject()
+                                                        .put("type", "string")
+                                                        .put("description", def.paramDescription)
+                                                )
+                                            )
+                                            .put("required", JSONArray().put(def.paramName))
+                                    )
+                            )
+                    )
+                }
+                body.put("tools", tools).put("tool_choice", "auto")
+            }
+            return body
         }
 
 
@@ -166,17 +213,113 @@ class OpenAiCompatibleCloudClient(
             return message.optString("content", "").trim()
         }
 
+        /** One model-requested tool call from a chat-completions reply. */
+        data class ToolCall(val id: String, val name: String, val argument: String)
+
+        fun parseToolCalls(json: String): List<ToolCall> {
+            val choices = JSONObject(json).optJSONArray("choices") ?: return emptyList()
+            if (choices.length() == 0) return emptyList()
+            val message = choices.getJSONObject(0).optJSONObject("message")
+                ?: return emptyList()
+            val toolCalls = message.optJSONArray("tool_calls") ?: return emptyList()
+            val calls = mutableListOf<ToolCall>()
+            for (i in 0 until toolCalls.length()) {
+                val call = toolCalls.getJSONObject(i)
+                val fn = call.optJSONObject("function") ?: continue
+                val name = fn.optString("name", "")
+                if (name.isEmpty()) continue
+                val argsRaw = fn.optString("arguments", "")
+                val args = runCatching { JSONObject(argsRaw) }.getOrNull()
+                val def = com.musa.ai.connectors.ModelTools.ALL
+                    .firstOrNull { it.name == name }
+                val argument = when {
+                    args == null -> argsRaw.trim()
+                    def != null -> args.optString(def.paramName, "")
+                    else -> args.keys().asSequence().firstOrNull()
+                        ?.let { args.optString(it, "") } ?: ""
+                }
+                calls.add(ToolCall(call.optString("id", "call_$i"), name, argument))
+            }
+            return calls
+        }
+
+        /** Assistant message echoed back verbatim with its tool_calls. */
+        fun assistantMessageOf(json: String): JSONObject? {
+            val choices = JSONObject(json).optJSONArray("choices") ?: return null
+            if (choices.length() == 0) return null
+            return choices.getJSONObject(0).optJSONObject("message")
+        }
+
+        fun toolResultMessage(callId: String, result: String): JSONObject =
+            JSONObject()
+                .put("role", "tool")
+                .put("tool_call_id", callId)
+                .put("content", result)
+
         suspend fun generateHttp(
             apiKey: String,
             prompt: String,
             history: List<Pair<String, String>>,
             model: CloudModel,
-            images: List<CloudImage> = emptyList()
+            images: List<CloudImage> = emptyList(),
+            webTools: Set<String> = emptySet()
         ): Result<String> = withContext(Dispatchers.IO) {
             try {
-                val conn = URL(endpointFor(model.provider))
-                    .openConnection() as HttpURLConnection
-                activeConnection = conn
+                val body = buildRequestBody(model.id, prompt, history, images, webTools)
+                var reply = try {
+                    postChatCompletions(apiKey, model, body)
+                } catch (e: GeminiHttpException) {
+                    // Some free models reject tools (HTTP 400): chat
+                    // must not break — retry once plain.
+                    if (e.statusCode == 400 && webTools.isNotEmpty()) {
+                        return@withContext Result.success(
+                            parseReply(
+                                postChatCompletions(
+                                    apiKey, model,
+                                    buildRequestBody(model.id, prompt, history, images, emptySet())
+                                )
+                            )
+                        )
+                    }
+                    throw e
+                }
+                // Model-driven tool loop, at most MAX_TOOL_ROUNDS.
+                var rounds = 0
+                while (rounds < com.musa.ai.connectors.ModelTools.MAX_TOOL_ROUNDS) {
+                    val calls = parseToolCalls(reply)
+                    if (calls.isEmpty()) break
+                    rounds++
+                    val messages = body.getJSONArray("messages")
+                    assistantMessageOf(reply)?.let { messages.put(it) }
+                    for (call in calls) {
+                        val result = com.musa.ai.connectors.ModelTools
+                            .execute(call.name, call.argument)
+                        messages.put(toolResultMessage(call.id, result))
+                    }
+                    if (rounds >= com.musa.ai.connectors.ModelTools.MAX_TOOL_ROUNDS) {
+                        body.put("tool_choice", "none")
+                    }
+                    reply = postChatCompletions(apiKey, model, body)
+                }
+                Result.success(parseReply(reply))
+            } catch (e: CancellationException) {
+                disconnectActive()
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+        /** One POST to chat/completions; throws on HTTP error. */
+        private fun postChatCompletions(
+            apiKey: String,
+            model: CloudModel,
+            body: JSONObject
+        ): String {
+            val conn = URL(endpointFor(model.provider))
+                .openConnection() as HttpURLConnection
+            activeConnection = conn
+            try {
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("Authorization", "Bearer $apiKey")
@@ -184,33 +327,23 @@ class OpenAiCompatibleCloudClient(
                 conn.readTimeout = READ_TIMEOUT_MS
                 conn.doOutput = true
                 conn.outputStream.use {
-                    it.write(
-                        buildRequestJson(model.id, prompt, history, images)
-                            .toByteArray(Charsets.UTF_8)
-                    )
+                    it.write(body.toString().toByteArray(Charsets.UTF_8))
                 }
                 val code = conn.responseCode
-                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                val responseBody = (if (code in 200..299) conn.inputStream else conn.errorStream)
                     ?.bufferedReader()?.readText() ?: ""
-                conn.disconnect()
                 if (code !in 200..299) {
-                    val detail = body.replace(apiKey, "•••").take(200).trim()
-                    return@withContext Result.failure(
-                        GeminiHttpException(
-                            code,
-                            "خطأ من ${model.provider.displayName} (HTTP $code)" +
-                                if (detail.isNotEmpty()) ": $detail" else "."
-                        )
+                    val detail = responseBody.replace(apiKey, "•••").take(200).trim()
+                    throw GeminiHttpException(
+                        code,
+                        "خطأ من ${model.provider.displayName} (HTTP $code)" +
+                            if (detail.isNotEmpty()) ": $detail" else "."
                     )
                 }
-                Result.success(parseReply(body))
-            } catch (e: CancellationException) {
-                disconnectActive()
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
+                return responseBody
             } finally {
-                if (activeConnection != null) activeConnection = null
+                conn.disconnect()
+                if (activeConnection === conn) activeConnection = null
             }
         }
     }
