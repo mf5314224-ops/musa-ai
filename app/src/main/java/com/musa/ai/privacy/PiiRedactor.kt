@@ -36,7 +36,20 @@ class PiiRedactor {
     private val githubTokenRegex = Regex("""ghp_[A-Za-z0-9]{36}""")
     private val hfTokenRegex = Regex("""hf_[A-Za-z0-9]{20,}""")
     private val passwordRegex =
-        Regex("""(?i)(كلمة المرور|password|كلمة السر)\s*[:=]\s*\S+""")
+        Regex("""(?i)(كلمة المرور|password|كلمة السر)\s*(?:[:=]|هي|هو|is)?\s*\S+""")
+
+    /**
+     * OTP / verification codes (2026-12-25): a 4–8 digit code (Latin
+     * or Arabic-Indic digits) next to a code word, in either order.
+     * Contextual on purpose — a bare number (year, order id, price)
+     * is not a secret and stays readable for the model.
+     */
+    private val otpAfterWordRegex = Regex(
+        """(?i)(رمز التحقق|كود التحقق|رمز الدخول|كود الدخول|الرمز|الكود|otp|verification code|one[- ]time code)\D{0,12}?([0-9٠-٩]{4,8})"""
+    )
+    private val otpBeforeWordRegex = Regex(
+        """(?i)([0-9٠-٩]{4,8})\D{0,12}?(رمز التحقق|كود التحقق|رمز الدخول|otp|verification code)"""
+    )
 
     /**
      * Placeholder counters live on the instance (not per call) so that
@@ -50,7 +63,9 @@ class PiiRedactor {
         googleKeyRegex.containsMatchIn(text) ||
             openAiKeyRegex.containsMatchIn(text) ||
             githubTokenRegex.containsMatchIn(text) ||
-            hfTokenRegex.containsMatchIn(text)
+            hfTokenRegex.containsMatchIn(text) ||
+            otpAfterWordRegex.containsMatchIn(text) ||
+            otpBeforeWordRegex.containsMatchIn(text)
 
     /**
      * Replace PII with typed placeholders. Secrets are replaced with
@@ -72,8 +87,9 @@ class PiiRedactor {
             out = regex.replace(out) { match ->
                 val value = match.value
                 val ph = placeholder(kind)
-                mapping[ph] = value
-                if (isSecret) blocked.add(kind)
+                // Secret values are never stored anywhere — not even
+                // in the local restore mapping.
+                if (isSecret) blocked.add(kind) else mapping[ph] = value
                 ph
             }
         }
@@ -84,11 +100,23 @@ class PiiRedactor {
         replace(githubTokenRegex, "SECRET", isSecret = true)
         replace(hfTokenRegex, "SECRET", isSecret = true)
         // Password assignments: keep the label, hide the value.
+        // The value is a secret: never stored in the mapping.
         out = passwordRegex.replace(out) { match ->
-            val label = match.value.substringBefore(':').substringBefore('=')
+            val label = match.groupValues[1]
             val ph = placeholder("PASSWORD")
-            mapping[ph] = match.value.substringAfter(':').substringAfter('=').trim()
+            blocked.add("PASSWORD")
             "$label: $ph"
+        }
+        // OTP / verification codes: keep the code word, hide digits.
+        out = otpAfterWordRegex.replace(out) { match ->
+            val ph = placeholder("OTP")
+            blocked.add("OTP")
+            "${match.groupValues[1]} $ph"
+        }
+        out = otpBeforeWordRegex.replace(out) { match ->
+            val ph = placeholder("OTP")
+            blocked.add("OTP")
+            "$ph ${match.groupValues[2]}"
         }
         // Structured identifiers.
         replace(emailRegex, "EMAIL")
