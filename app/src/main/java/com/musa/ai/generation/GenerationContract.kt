@@ -51,8 +51,10 @@ data class GenerationRequest(
     val prompt: String,
     val history: List<Pair<String, String>> = emptyList(),
     val images: List<CloudImage> = emptyList(),
-    /** Model-driven web tools offered this turn (cloud chat only). */
-    val webTools: Set<String> = emptySet()
+    /** Model-driven tools offered this turn (cloud chat only). */
+    val webTools: Set<String> = emptySet(),
+    /** Guarded run_phone_task executor for this turn, if enabled. */
+    val phoneTaskHandler: com.musa.ai.connectors.PhoneTaskHandler? = null
 )
 
 interface GenerationEngine {
@@ -178,7 +180,7 @@ class CloudGenerationEngine(
             }
         }
         val outcome = try {
-            client.generate(apiKey, modelId, request.prompt, request.history, request.images, request.webTools)
+            client.generate(apiKey, modelId, request.prompt, request.history, request.images, request.webTools, request.phoneTaskHandler)
         } catch (e: CancellationException) {
             emit(GenerationEvent.Stopped(request.requestId))
             throw e
