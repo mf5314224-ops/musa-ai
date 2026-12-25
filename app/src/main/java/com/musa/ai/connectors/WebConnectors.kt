@@ -81,15 +81,25 @@ object WebConnectors {
     }
 
     private fun weather(city: String): String {
-        val q = URLEncoder.encode(city, "UTF-8")
-        val geo = getJson(
-            "https://geocoding-api.open-meteo.com/v1/search?name=$q&count=1&language=ar&format=json"
-        )
-        val results = geo.optJSONArray("results")
-        if (results == null || results.length() == 0) {
+        // «قوص قنا» = city + governorate: try the full name first,
+        // then drop trailing words until a place matches.
+        val words = city.split(" ").filter { it.isNotBlank() }
+        val candidates = (words.size downTo 1).map { words.take(it).joinToString(" ") }
+        var place: org.json.JSONObject? = null
+        for (candidate in candidates) {
+            val q = URLEncoder.encode(candidate, "UTF-8")
+            val geo = getJson(
+                "https://geocoding-api.open-meteo.com/v1/search?name=$q&count=1&language=ar&format=json"
+            )
+            val results = geo.optJSONArray("results")
+            if (results != null && results.length() > 0) {
+                place = results.getJSONObject(0)
+                break
+            }
+        }
+        if (place == null) {
             return "ملقيتش مدينة اسمها «$city». جرّب اسم مدينة تانية."
         }
-        val place = results.getJSONObject(0)
         val lat = place.getDouble("latitude")
         val lon = place.getDouble("longitude")
         val name = place.optString("name", city)
