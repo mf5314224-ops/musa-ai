@@ -1124,6 +1124,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * isolation with an injected fake transport.
      */
     private val cloudClient: CloudModelClient = GeminiCloudModelClient()
+
+    /**
+     * Model-driven web tools offered to the selected CLOUD model
+     * (it decides when to call them, any phrasing). MainActivity
+     * refreshes this from the Settings extension toggles each send.
+     * Local models never see tools — regex fallback covers them.
+     */
+    @Volatile
+    var webToolsEnabled: Set<String> =
+        com.musa.ai.connectors.ModelTools.ALL.map { it.name }.toSet()
     private val openAiCloudClient = OpenAiCompatibleCloudClient()
 
     @Volatile private var pendingTurnImages: List<com.musa.ai.cloud.CloudImage> = emptyList()
@@ -2193,7 +2203,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             var outcome: CloudCallOutcome? = null
             val startedMs = System.currentTimeMillis()
             engine.events(com.musa.ai.generation.GenerationRequest(
-                turnOwner.currentId(), promptRedaction.text, safeHistory, turnImages
+                turnOwner.currentId(), promptRedaction.text, safeHistory, turnImages,
+                webTools = webToolsEnabled
             )).collect { event ->
                 when (event) {
                     is com.musa.ai.generation.GenerationEvent.Token -> {

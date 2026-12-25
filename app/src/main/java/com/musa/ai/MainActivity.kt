@@ -310,7 +310,19 @@ fun MusaApp() {
                     })
                     return@send
                 }
-                val connectorQuery = com.musa.ai.connectors.WebConnectors.parseQuery(text)
+                // Model-driven tools: with a CLOUD model selected the
+                // model itself decides when to call get_weather /
+                // search_wikipedia, in ANY phrasing — no regex
+                // pre-routing (Mahmoud, 2026-12-25: programmed fixed
+                // answers fail on differently-phrased questions).
+                // The regex below is ONLY the local-model fallback,
+                // because small on-device models cannot tool-call
+                // reliably; it never runs on the cloud path.
+                vm.webToolsEnabled = com.musa.ai.connectors.ModelTools.enabled { extId ->
+                    state.extensions.firstOrNull { it.id == extId }?.isEnabled ?: true
+                }
+                val connectorQuery = if (vm.ui.value.cloudEnabled) null
+                    else com.musa.ai.connectors.WebConnectors.parseQuery(text)
                 if (connectorQuery != null) {
                     val extId = when (connectorQuery) {
                         is com.musa.ai.connectors.WebConnectors.Query.Weather -> "ext_weather"

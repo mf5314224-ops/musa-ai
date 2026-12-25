@@ -75,6 +75,7 @@ const val CLOUD_SYSTEM_PROMPT =
         "أنت لست نموذجًا محليًا على الهاتف، فلا تقل أبدًا إنك تعمل محليًا أو بدون إنترنت. " +
         "أجب بالعربية المصرية المبسطة، باختصار ووضوح. " +
         "أجب عن الأسئلة العامة والمعرفية من معرفتك مباشرة. " +
+        "عندك أدوات حية (طقس حقيقي وويكيبيديا): استخدمها بنفسك لما السؤال يحتاج معلومة حية أو موثقة، بأي صياغة يسأل بها المستخدم، ولا تخترع طقسًا من ذاكرتك أبدًا. " +
         "لو مش متأكد من إجابة قل ذلك بصراحة ولا تخترع معلومات."
 
 /** Which conversation the cached LiteRT-LM Conversation was built for (Correction B). */
@@ -1215,7 +1216,25 @@ object GeminiCloudClient {
      */
     const val READ_TIMEOUT_MS = 35_000
 
-    fun buildRequestJson(prompt: String, history: List<Pair<String, String>>, images: List<com.musa.ai.cloud.CloudImage> = emptyList()): String {
+    fun buildRequestJson(
+        prompt: String,
+        history: List<Pair<String, String>>,
+        images: List<com.musa.ai.cloud.CloudImage> = emptyList(),
+        webTools: Set<String> = emptySet()
+    ): String = buildRequestBody(prompt, history, images, webTools).toString()
+
+    /**
+     * Request body. When [webTools] is non-empty the model itself
+     * decides whether to call get_weather / search_wikipedia
+     * (functionDeclarations) — any phrasing, no regex routing.
+     * Empty (planner, critic, tests) = plain chat, unchanged.
+     */
+    fun buildRequestBody(
+        prompt: String,
+        history: List<Pair<String, String>>,
+        images: List<com.musa.ai.cloud.CloudImage> = emptyList(),
+        webTools: Set<String> = emptySet()
+    ): JSONObject {
         val contents = JSONArray()
         for ((role, text) in history) {
             val parts = JSONArray().put(JSONObject().put("text", text))
@@ -1244,7 +1263,37 @@ object GeminiCloudClient {
                 "generationConfig",
                 JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1024)
             )
-        return body.toString()
+        val defs = com.musa.ai.connectors.ModelTools.defs(webTools)
+        if (defs.isNotEmpty()) {
+            val declarations = JSONArray()
+            for (def in defs) {
+                declarations.put(
+                    JSONObject()
+                        .put("name", def.name)
+                        .put("description", def.description)
+                        .put(
+                            "parameters",
+                            JSONObject()
+                                .put("type", "OBJECT")
+                                .put(
+                                    "properties",
+                                    JSONObject().put(
+                                        def.paramName,
+                                        JSONObject()
+                                            .put("type", "STRING")
+                                            .put("description", def.paramDescription)
+                                    )
+                                )
+                                .put("required", JSONArray().put(def.paramName))
+                        )
+                )
+            }
+            body.put(
+                "tools",
+                JSONArray().put(JSONObject().put("functionDeclarations", declarations))
+            )
+        }
+        return body
     }
 
     fun parseReply(json: String): String {
@@ -1260,51 +1309,151 @@ object GeminiCloudClient {
         return sb.toString().trim()
     }
 
+    /** One model-requested tool call: name + its single string argument. */
+    data class FunctionCall(val name: String, val argument: String)
+
+    fun parseFunctionCalls(json: String): List<FunctionCall> {
+        val root = JSONObject(json)
+        val candidates = root.optJSONArray("candidates") ?: return emptyList()
+        if (candidates.length() == 0) return emptyList()
+        val parts = candidates.getJSONObject(0)
+            .optJSONObject("content")?.optJSONArray("parts") ?: return emptyList()
+        val calls = mutableListOf<FunctionCall>()
+        for (i in 0 until parts.length()) {
+            val fc = parts.getJSONObject(i).optJSONObject("functionCall") ?: continue
+            val name = fc.optString("name", "")
+            if (name.isEmpty()) continue
+            val args = fc.optJSONObject("args")
+            val def = com.musa.ai.connectors.ModelTools.ALL.firstOrNull { it.name == name }
+            val argument = when {
+                args == null -> ""
+                def != null -> args.optString(def.paramName, "")
+                else -> args.keys().asSequence().firstOrNull()
+                    ?.let { args.optString(it, "") } ?: ""
+            }
+            calls.add(FunctionCall(name, argument))
+        }
+        return calls
+    }
+
+    /** The model content object, echoed back verbatim (keeps any
+     *  thoughtSignature Gemini attached to the functionCall part). */
+    fun modelContentOf(json: String): JSONObject? {
+        val candidates = JSONObject(json).optJSONArray("candidates") ?: return null
+        if (candidates.length() == 0) return null
+        return candidates.getJSONObject(0).optJSONObject("content")
+    }
+
+    fun functionResponsePart(name: String, result: String): JSONObject =
+        JSONObject().put(
+            "functionResponse",
+            JSONObject()
+                .put("name", name)
+                .put("response", JSONObject().put("result", result))
+        )
+
     suspend fun generate(
         apiKey: String,
         prompt: String,
         history: List<Pair<String, String>>,
         model: String = DEFAULT_MODEL,
-        images: List<com.musa.ai.cloud.CloudImage> = emptyList()
+        images: List<com.musa.ai.cloud.CloudImage> = emptyList(),
+        webTools: Set<String> = emptySet()
     ): Result<String> = withContext(Dispatchers.IO) {
-        var conn: HttpURLConnection? = null
         try {
-            val url = URL(
-                "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            )
-            conn = url.openConnection() as HttpURLConnection
-            activeConnection = conn
-            val connection = conn
-            connection.requestMethod = "POST"
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.connectTimeout = 12_000
-            connection.readTimeout = READ_TIMEOUT_MS
-            connection.doOutput = true
-            connection.outputStream.use { it.write(buildRequestJson(prompt, history, images).toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()?.readText() ?: ""
-            connection.disconnect()
-            if (code !in 200..299) {
-                // سبب الخادم الحقيقي يصل للمستخدم بدل رسالة عامة صامتة،
-                // مع حذف أي ظهور للمفتاح من المقتطف احتياطًا.
-                val detail = body.replace(apiKey, "•••").take(200).trim()
-                return@withContext Result.failure(
-                    GeminiHttpException(
-                        code,
-                        "خطأ من Gemini (HTTP $code)" +
-                            if (detail.isNotEmpty()) ": $detail" else ". تأكد من المفتاح والإنترنت."
+            val body = buildRequestBody(prompt, history, images, webTools)
+            var reply = try {
+                postGenerateContent(apiKey, model, body)
+            } catch (e: GeminiHttpException) {
+                // A model/endpoint rejecting tools must not break chat:
+                // retry once plain (the model then answers from itself).
+                if (e.statusCode == 400 && webTools.isNotEmpty()) {
+                    return@withContext Result.success(
+                        parseReply(
+                            postGenerateContent(
+                                apiKey, model,
+                                buildRequestBody(prompt, history, images, emptySet())
+                            )
+                        )
                     )
-                )
+                }
+                throw e
             }
-            Result.success(parseReply(body))
+            // Model-driven tool loop: execute what the MODEL asked
+            // for, hand the live result back, let it phrase the
+            // final answer. At most MAX_TOOL_ROUNDS rounds.
+            var rounds = 0
+            while (rounds < com.musa.ai.connectors.ModelTools.MAX_TOOL_ROUNDS) {
+                val calls = parseFunctionCalls(reply)
+                if (calls.isEmpty()) break
+                rounds++
+                val contents = body.getJSONArray("contents")
+                modelContentOf(reply)?.let { contents.put(it) }
+                val responseParts = JSONArray()
+                for (call in calls) {
+                    val result = com.musa.ai.connectors.ModelTools
+                        .execute(call.name, call.argument)
+                    responseParts.put(functionResponsePart(call.name, result))
+                }
+                contents.put(
+                    JSONObject().put("role", "user").put("parts", responseParts)
+                )
+                if (rounds >= com.musa.ai.connectors.ModelTools.MAX_TOOL_ROUNDS) {
+                    // Force a final text answer instead of another call.
+                    body.put(
+                        "toolConfig",
+                        JSONObject().put(
+                            "functionCallingConfig",
+                            JSONObject().put("mode", "NONE")
+                        )
+                    )
+                }
+                reply = postGenerateContent(apiKey, model, body)
+            }
+            Result.success(parseReply(reply))
         } catch (e: CancellationException) {
             // الإلغاء لا يُبتلع ولا يتحول لخطأ عادي يطلق إعادة محاولة.
             activeConnection?.disconnect()
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    /** One POST to generateContent; throws [GeminiHttpException] on HTTP error. */
+    private fun postGenerateContent(
+        apiKey: String,
+        model: String,
+        body: JSONObject
+    ): String {
+        val url = URL(
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        )
+        val conn = url.openConnection() as HttpURLConnection
+        activeConnection = conn
+        try {
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.connectTimeout = 12_000
+            conn.readTimeout = READ_TIMEOUT_MS
+            conn.doOutput = true
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val responseBody = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.readText() ?: ""
+            if (code !in 200..299) {
+                // سبب الخادم الحقيقي يصل للمستخدم بدل رسالة عامة صامتة،
+                // مع حذف أي ظهور للمفتاح من المقتطف احتياطًا.
+                val detail = responseBody.replace(apiKey, "•••").take(200).trim()
+                throw GeminiHttpException(
+                    code,
+                    "خطأ من Gemini (HTTP $code)" +
+                        if (detail.isNotEmpty()) ": $detail" else ". تأكد من المفتاح والإنترنت."
+                )
+            }
+            return responseBody
         } finally {
+            conn.disconnect()
             if (activeConnection === conn) activeConnection = null
         }
     }
