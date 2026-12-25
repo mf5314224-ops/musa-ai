@@ -146,7 +146,7 @@ class ModelToolCallingTest {
 
     @Test
     fun extensionTogglesGateTools() {
-        assertEquals(both, ModelTools.enabled { true })
+        assertEquals(both + ModelTools.RUN_PHONE_TASK, ModelTools.enabled { true })
         assertEquals(
             setOf("get_weather"),
             ModelTools.enabled { it == "ext_weather" }
