@@ -50,7 +50,9 @@ data class GenerationRequest(
     val requestId: Long,
     val prompt: String,
     val history: List<Pair<String, String>> = emptyList(),
-    val images: List<CloudImage> = emptyList()
+    val images: List<CloudImage> = emptyList(),
+    /** Model-driven web tools offered this turn (cloud chat only). */
+    val webTools: Set<String> = emptySet()
 )
 
 interface GenerationEngine {
@@ -157,7 +159,10 @@ class CloudGenerationEngine(
 
     override fun events(request: GenerationRequest): Flow<GenerationEvent> = flow {
         emit(GenerationEvent.Started(request.requestId))
-        if (streaming != null) {
+        // Tool calling needs the whole reply (tool_calls arrive
+        // complete, not as text deltas): with tools on, this turn
+        // is non-streaming and the final text lands at once.
+        if (streaming != null && request.webTools.isEmpty()) {
             var acc = ""
             try {
                 streaming.invoke(request.prompt, request.history, request.images).collect { delta ->
@@ -173,7 +178,7 @@ class CloudGenerationEngine(
             }
         }
         val outcome = try {
-            client.generate(apiKey, modelId, request.prompt, request.history, request.images)
+            client.generate(apiKey, modelId, request.prompt, request.history, request.images, request.webTools)
         } catch (e: CancellationException) {
             emit(GenerationEvent.Stopped(request.requestId))
             throw e
