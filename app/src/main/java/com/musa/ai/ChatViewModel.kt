@@ -1134,6 +1134,63 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     var webToolsEnabled: Set<String> =
         com.musa.ai.connectors.ModelTools.ALL.map { it.name }.toSet()
+
+    /**
+     * run_phone_task gate, refreshed by MainActivity each send from
+     * the phone-control switch + device-actions toggle. The model
+     * decides intent; this local flag (plus PhoneTaskGuard and the
+     * plan/approval/verify flow) decides permission.
+     */
+    @Volatile
+    var phoneTaskToolEnabled: Boolean = false
+
+    /** True when the device currently has an internet-capable network. */
+    private fun isOnline(): Boolean = try {
+        val cm = getApplication<Application>()
+            .getSystemService(Context.CONNECTIVITY_SERVICE)
+            as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        caps?.hasCapability(
+            android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET
+        ) == true
+    } catch (e: Exception) {
+        // Unknown connectivity must not silently demote the chosen
+        // cloud model: let the cloud call itself decide.
+        true
+    }
+
+    /**
+     * Guarded run_phone_task executor: routes into the SAME
+     * plan / approval / verify flow as runCloudPlannedTask
+     * (executePlannedTask -> LocalPlanExecutor, dangerous steps stop
+     * for explicit approval, every step verified on screen).
+     */
+    private val phoneTaskHandler =
+        com.musa.ai.connectors.PhoneTaskHandler { request, _ ->
+            if (!phoneTaskToolEnabled) {
+                return@PhoneTaskHandler com.musa.ai.connectors
+                    .PhoneTaskOutcome.Blocked(
+                        "التحكم في التليفون مش مفعّل. فعّله من الإعدادات الأول."
+                    )
+            }
+            val goal = buildString {
+                append(request.goal)
+                if (request.targetAppHint.isNotBlank()) {
+                    append("\nالتطبيق المقصود: ${request.targetAppHint}")
+                }
+                if (request.params.isNotBlank()) {
+                    append("\nتفاصيل: ${request.params}")
+                }
+            }
+            val bridge = com.musa.ai.ui.home
+                .AccessibilityRealAgentActionBridge(getApplication<Application>())
+            val text = executePlannedTask(goal, bridge, replansLeft = 1)
+            if (pendingPlanSteps.isNotEmpty()) {
+                com.musa.ai.connectors.PhoneTaskOutcome.AwaitingApproval(text)
+            } else {
+                com.musa.ai.connectors.PhoneTaskOutcome.Completed(text)
+            }
+        }
     private val openAiCloudClient = OpenAiCompatibleCloudClient()
 
     @Volatile private var pendingTurnImages: List<com.musa.ai.cloud.CloudImage> = emptyList()
@@ -1475,9 +1532,29 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (!turnOwner.isCurrent(requestId)) return@launch
             try {
             val intent = planner.classifyTurn(prompt)
-            trace.plannerOutput = "IntentRouter: $intent"
-            when (intent) {
-                TurnIntent.CHAT -> {
+            // Hybrid routing (2026-12-25): cloud + key + online ->
+            // the MODEL decides intent/tool use (function calling),
+            // keyword routing does not intercept phone tasks first.
+            // Local / no key / offline -> classifyTurn fallback as
+            // before. Greetings classify CHAT in both modes;
+            // pending-approval yes/no is handled deterministically
+            // in MainActivity before send(). In-app NAVIGATION and
+            // CALCULATION stay deterministic (they are not phone
+            // tasks and the local paths are exact).
+            val hybridMode = com.musa.ai.agent.HybridRouter.decide(
+                cloudEnabled = state.cloudEnabled,
+                hasProviderKey = keyForModel(state.selectedCloudModelId)
+                    .isNotBlank(),
+                online = isOnline()
+            )
+            trace.plannerOutput = "IntentRouter: $intent; hybrid: $hybridMode"
+            when {
+                hybridMode ==
+                    com.musa.ai.agent.HybridRouter.Mode.FUNCTION_CALLING &&
+                    intent != TurnIntent.NAVIGATION &&
+                    intent != TurnIntent.CALCULATION ->
+                    sendViaCloud(prompt, tipsNote, trace)
+                intent == TurnIntent.CHAT -> {
                     // C-033 — cloudEnabled alone decides the cloud path.
                     // A missing key is NOT a silent fallback to the local
                     // model: sendViaCloud shows the missing-key notice and
@@ -1584,10 +1661,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun executePlannedTask(
         goal: String,
         bridge: RealAgentActionBridge,
-        replansLeft: Int
+        replansLeft: Int,
+        forceLocalPlan: Boolean = false
     ): String {
         val screen = withContext(Dispatchers.IO) { bridge.readScreenTexts() }
-        val planText = planTaskText(goal, screen)
+        val planText = planTaskText(goal, screen, forceLocalPlan)
         if (planText.isFailure) {
             return planText.exceptionOrNull()?.message
                 ?: "مش قادر أخطط للمهمة دي دلوقتي. جرّب تاني."
@@ -1608,7 +1686,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val retry = executePlannedTask(
                 goal + " (محاولة تانية: الخطوة اللي فاتت منجحتش، بص على الشاشة الحالية وكمل من مكانك)",
                 bridge,
-                replansLeft - 1
+                replansLeft - 1,
+                forceLocalPlan
             )
             return result.text + "\nحاولت بطريقة تانية:\n" + retry
         }
@@ -1616,10 +1695,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** نص الخطة من المخ المختار فعلًا: سحابي بمفتاحه أو محلي، بلا تبديل صامت. */
-    private suspend fun planTaskText(goal: String, screen: List<String>): Result<String> {
+    private suspend fun planTaskText(
+        goal: String,
+        screen: List<String>,
+        forceLocalPlan: Boolean = false
+    ): Result<String> {
         val state = _ui.value
         val prompt = CloudPlanner.systemPrompt() + "\n\n" + CloudPlanner.userPrompt(goal, screen)
-        if (state.cloudEnabled) {
+        if (state.cloudEnabled && !forceLocalPlan) {
             val modelId = state.selectedCloudModelId
             val providerKey = when (CloudModels.byId(modelId)?.provider) {
                 CloudProvider.OPENROUTER -> state.openRouterKey
@@ -2204,7 +2287,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val startedMs = System.currentTimeMillis()
             engine.events(com.musa.ai.generation.GenerationRequest(
                 turnOwner.currentId(), promptRedaction.text, safeHistory, turnImages,
-                webTools = webToolsEnabled
+                webTools = webToolsEnabled,
+                phoneTaskHandler = if (
+                    com.musa.ai.connectors.ModelTools.RUN_PHONE_TASK in webToolsEnabled
+                ) phoneTaskHandler else null
             )).collect { event ->
                 when (event) {
                     is com.musa.ai.generation.GenerationEvent.Token -> {
@@ -2284,8 +2370,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     trace?.cloudElapsedMs = outcome.elapsedMs
                     trace?.cloudAttempts = outcome.attempts
                     CloudLatencyLog.record(modelId, outcome.elapsedMs, outcome.attempts)
+                    // Hybrid fallback (2026-12-25): 429 / offline on
+                    // a phone-task message -> keyword-routed local
+                    // planned execution, announced plainly (never a
+                    // silent substitution). Plain questions keep the
+                    // honest cloud error.
+                    val fallbackText = if (
+                        com.musa.ai.agent.HybridRouter
+                            .shouldFallbackAfterCloudFailure(
+                                rateLimitedOrOffline =
+                                    outcome.error == CloudError.RateLimited ||
+                                        outcome.error == CloudError.NoInternet,
+                                looksLikePhoneTask =
+                                    planner.classifyTurn(prompt) ==
+                                        TurnIntent.ACTION,
+                                phoneControlEnabled = phoneTaskToolEnabled
+                            )
+                    ) {
+                        val bridge = com.musa.ai.ui.home
+                            .AccessibilityRealAgentActionBridge(
+                                getApplication<Application>()
+                            )
+                        "النموذج السحابي مش متاح دلوقتي، فنفذت بالطريقة المحلية:\n" +
+                            executePlannedTask(
+                                prompt, bridge, replansLeft = 1,
+                                forceLocalPlan = true
+                            )
+                    } else null
                     val done = modelMsg.copy(
-                        text = outcome.error.userMessage,
+                        text = fallbackText ?: outcome.error.userMessage,
                         isStreaming = false,
                         hasVisibleContent = true
                     )

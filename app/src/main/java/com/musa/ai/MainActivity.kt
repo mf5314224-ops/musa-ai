@@ -318,9 +318,30 @@ fun MusaApp() {
                 // The regex below is ONLY the local-model fallback,
                 // because small on-device models cannot tool-call
                 // reliably; it never runs on the cloud path.
+                // run_phone_task is gated by phone control + the
+                // device-actions toggle; web tools by their extensions.
+                vm.phoneTaskToolEnabled =
+                    state.isPhoneControlEnabled && deviceToolEnabled
                 vm.webToolsEnabled = com.musa.ai.connectors.ModelTools.enabled { extId ->
-                    state.extensions.firstOrNull { it.id == extId }?.isEnabled ?: true
+                    if (extId == "device_actions") vm.phoneTaskToolEnabled
+                    else state.extensions.firstOrNull { it.id == extId }
+                        ?.isEnabled ?: true
                 }
+                // Hybrid routing: cloud + key -> the model decides
+                // intent/tool use; actionWords below must NOT
+                // intercept the message first. Offline/local/no-key
+                // keeps the keyword fallback exactly as before.
+                val cloudUi = vm.ui.value
+                val cloudKey = when (
+                    CloudModels.byId(cloudUi.selectedCloudModelId)?.provider
+                ) {
+                    com.musa.ai.cloud.CloudProvider.OPENROUTER ->
+                        cloudUi.openRouterKey
+                    com.musa.ai.cloud.CloudProvider.GROQ -> cloudUi.groqKey
+                    else -> cloudUi.geminiKey
+                }
+                val cloudDecides = cloudUi.cloudEnabled &&
+                    cloudKey.isNotBlank()
                 val connectorQuery = if (vm.ui.value.cloudEnabled) null
                     else com.musa.ai.connectors.WebConnectors.parseQuery(text)
                 if (connectorQuery != null) {
@@ -357,9 +378,9 @@ fun MusaApp() {
                 val actionVerbCount = actionWords.count { text.contains(it) }
                 val isComplexTask = looksLikePhoneTask &&
                     (complexMarkers.any { text.contains(it) } || actionVerbCount >= 3)
-                if (isComplexTask && state.isPhoneControlEnabled && deviceToolEnabled) {
+                if (!cloudDecides && isComplexTask && state.isPhoneControlEnabled && deviceToolEnabled) {
                     vm.runCloudPlannedTask(text, AccessibilityRealAgentActionBridge(appContext))
-                } else if (looksLikePhoneTask && state.isPhoneControlEnabled && deviceToolEnabled) {
+                } else if (!cloudDecides && looksLikePhoneTask && state.isPhoneControlEnabled && deviceToolEnabled) {
                     if (!state.isAgentModeEnabled) homeViewModel.toggleAgentMode()
                     homeViewModel.sendMessage(text)
                 } else {

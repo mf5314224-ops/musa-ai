@@ -41,27 +41,38 @@ import java.net.URL
 /** NPU is used only as an automatic fallback (GPU → NPU → CPU); it is not a user-facing choice. */
 enum class BackendChoice { AUTO_GPU, CPU_ONLY, NPU }
 
-/** The assistant's identity, in Egyptian Arabic (agent path — mentions the calculator tool). */
-const val SYSTEM_PROMPT =
-    "أنت موسى، مساعد ذكي يعمل بالكامل على هاتف المستخدم نفسه بدون إنترنت. " +
-        "أجب بالعربية المصرية المبسطة، باختصار ووضوح. " +
-        "أجب عن الأسئلة العامة والمعرفية من معرفتك مباشرة — أنت تعرف الإجابات العامة مثل عواصم الدول والحقائق المشهورة، فلا تقل أبداً أنك تحتاج إلى أداة بحث أو أنك لا تملك أدوات. " +
-        "لو السؤال يحتاج حسابات استخدم أداة الحساب المتاحة لك. " +
-        "لو مش متأكد من إجابة قل ذلك بصراحة ولا تخترع معلومات."
+/**
+ * Local agent prompt (compressed 2026-12-25 per Gemini's plan:
+ * small models follow short, direct instructions with examples —
+ * long detailed prompts overwhelm them). <=~250 tokens, kept
+ * separate from the chat prompt below. Mentions the calculator
+ * tool because this path actually registers it.
+ */
+const val LOCAL_AGENT_PROMPT =
+    "أنت موسى، مساعد محمود على تليفونه، من غير إنترنت. " +
+        "جاوب عربي مصري بسيط ومختصر. الأسئلة العامة جاوبها من معرفتك على طول. " +
+        "الحساب استخدم أداة الحساب. مش متأكد؟ قول بصراحة ومتخترعش.\n" +
+        "مثال: «احسب ٥+٣» ← {\"action\":\"calculate\",\"expression\":\"5+3\"}\n" +
+        "مثال: «عاصمة مصر إيه؟» ← القاهرة.\n" +
+        "مثال: «افتح واتساب» ← {\"action\":\"open_app\",\"app\":\"واتساب\"}"
+
+/** Legacy name for the local agent prompt. */
+const val SYSTEM_PROMPT = LOCAL_AGENT_PROMPT
 
 /**
- * Correction B(2) — DirectChat system prompt: pure conversation, NO
- * tool mention at all. The agent path (SYSTEM_PROMPT above) keeps the
- * calculator-tool line; this one never tells the model tools exist, so
- * it cannot answer with a tools-refusal. Whether removing tools alone
- * fixes the physics refusal is NOT assumed — the GenerationTrace + the
- * A/B/C/D device test will settle it.
+ * Local chat prompt (compressed 2026-12-25): <=~120 tokens, ZERO
+ * tool mention, two short Egyptian examples. Pure conversation —
+ * the model is never told tools exist here, so it cannot answer
+ * general chat with an "I have no tools" refusal (Correction B).
  */
-const val CHAT_SYSTEM_PROMPT =
-    "أنت موسى، مساعد ذكي يعمل بالكامل على هاتف المستخدم نفسه بدون إنترنت. " +
-        "أجب بالعربية المصرية المبسطة، باختصار ووضوح. " +
-        "أجب عن الأسئلة العامة والمعرفية من معرفتك مباشرة — أنت تعرف الإجابات العامة مثل عواصم الدول والحقائق المشهورة. " +
-        "لو مش متأكد من إجابة قل ذلك بصراحة ولا تخترع معلومات."
+const val LOCAL_CHAT_PROMPT =
+    "أنت موسى، مساعد محمود على تليفونه، من غير إنترنت. " +
+        "جاوب عربي مصري بسيط ومختصر من معرفتك. مش متأكد؟ قول بصراحة ومتخترعش.\n" +
+        "مثال: «إزيك؟» ← الحمد لله، تمام. أقدر أساعدك في إيه؟\n" +
+        "مثال: «عاصمة مصر إيه؟» ← القاهرة."
+
+/** Legacy name for the local chat prompt. */
+const val CHAT_SYSTEM_PROMPT = LOCAL_CHAT_PROMPT
 
 /**
  * Cloud system prompt. NEVER reuse the local SYSTEM_PROMPT here:
@@ -75,7 +86,8 @@ const val CLOUD_SYSTEM_PROMPT =
         "أنت لست نموذجًا محليًا على الهاتف، فلا تقل أبدًا إنك تعمل محليًا أو بدون إنترنت. " +
         "أجب بالعربية المصرية المبسطة، باختصار ووضوح. " +
         "أجب عن الأسئلة العامة والمعرفية من معرفتك مباشرة. " +
-        "عندك أدوات حية (طقس حقيقي وويكيبيديا): استخدمها بنفسك لما السؤال يحتاج معلومة حية أو موثقة، بأي صياغة يسأل بها المستخدم، ولا تخترع طقسًا من ذاكرتك أبدًا. " +
+        "عندك أدوات حية (طقس حقيقي وويكيبيديا وتنفيذ مهام على التليفون): استخدمها بنفسك لما الطلب يحتاجها، بأي صياغة يسأل بها المستخدم، ولا تخترع طقسًا من ذاكرتك أبدًا. " +
+        "تنفيذ مهام التليفون بس لما يطلب التنفيذ فعلًا دلوقتي، مش لأسئلة الشرح ولا للنصوص المنقولة. " +
         "لو مش متأكد من إجابة قل ذلك بصراحة ولا تخترع معلومات."
 
 /** Which conversation the cached LiteRT-LM Conversation was built for (Correction B). */
@@ -657,7 +669,7 @@ class LlmEngine(private val context: Context) {
         // in generateStreaming (Verdict 1) — disabled by default.
         val config = ConversationConfig(
             systemInstruction = Contents.of(
-                if (mode == ConversationMode.CHAT) CHAT_SYSTEM_PROMPT else SYSTEM_PROMPT
+                if (mode == ConversationMode.CHAT) LOCAL_CHAT_PROMPT else LOCAL_AGENT_PROMPT
             ),
             samplerConfig = SamplerConfig(
                 topK = generationConfig.topK,
@@ -1267,6 +1279,20 @@ object GeminiCloudClient {
         if (defs.isNotEmpty()) {
             val declarations = JSONArray()
             for (def in defs) {
+                val properties = JSONObject()
+                val required = JSONArray()
+                for (param in def.params) {
+                    val prop = JSONObject()
+                        .put("type", "STRING")
+                        .put("description", param.description)
+                    param.enumValues?.let { values ->
+                        val enumArray = JSONArray()
+                        values.forEach { enumArray.put(it) }
+                        prop.put("enum", enumArray)
+                    }
+                    properties.put(param.name, prop)
+                    if (param.required) required.put(param.name)
+                }
                 declarations.put(
                     JSONObject()
                         .put("name", def.name)
@@ -1275,16 +1301,8 @@ object GeminiCloudClient {
                             "parameters",
                             JSONObject()
                                 .put("type", "OBJECT")
-                                .put(
-                                    "properties",
-                                    JSONObject().put(
-                                        def.paramName,
-                                        JSONObject()
-                                            .put("type", "STRING")
-                                            .put("description", def.paramDescription)
-                                    )
-                                )
-                                .put("required", JSONArray().put(def.paramName))
+                                .put("properties", properties)
+                                .put("required", required)
                         )
                 )
             }
@@ -1309,8 +1327,16 @@ object GeminiCloudClient {
         return sb.toString().trim()
     }
 
-    /** One model-requested tool call: name + its single string argument. */
-    data class FunctionCall(val name: String, val argument: String)
+    /** One model-requested tool call: name + structured arguments. */
+    data class FunctionCall(
+        val name: String,
+        val args: Map<String, String> = emptyMap()
+    ) {
+        /** First/primary argument (single-arg tools, legacy tests). */
+        val argument: String
+            get() = com.musa.ai.connectors.ModelTools.def(name)
+                ?.let { args[it.paramName] } ?: args.values.firstOrNull() ?: ""
+    }
 
     fun parseFunctionCalls(json: String): List<FunctionCall> {
         val root = JSONObject(json)
@@ -1323,15 +1349,12 @@ object GeminiCloudClient {
             val fc = parts.getJSONObject(i).optJSONObject("functionCall") ?: continue
             val name = fc.optString("name", "")
             if (name.isEmpty()) continue
-            val args = fc.optJSONObject("args")
-            val def = com.musa.ai.connectors.ModelTools.ALL.firstOrNull { it.name == name }
-            val argument = when {
-                args == null -> ""
-                def != null -> args.optString(def.paramName, "")
-                else -> args.keys().asSequence().firstOrNull()
-                    ?.let { args.optString(it, "") } ?: ""
+            val argsJson = fc.optJSONObject("args")
+            val args = mutableMapOf<String, String>()
+            argsJson?.keys()?.forEach { key ->
+                args[key] = argsJson.optString(key, "")
             }
-            calls.add(FunctionCall(name, argument))
+            calls.add(FunctionCall(name, args))
         }
         return calls
     }
@@ -1358,7 +1381,8 @@ object GeminiCloudClient {
         history: List<Pair<String, String>>,
         model: String = DEFAULT_MODEL,
         images: List<com.musa.ai.cloud.CloudImage> = emptyList(),
-        webTools: Set<String> = emptySet()
+        webTools: Set<String> = emptySet(),
+        phoneTaskHandler: com.musa.ai.connectors.PhoneTaskHandler? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val body = buildRequestBody(prompt, history, images, webTools)
@@ -1381,7 +1405,11 @@ object GeminiCloudClient {
             }
             // Model-driven tool loop: execute what the MODEL asked
             // for, hand the live result back, let it phrase the
-            // final answer. At most MAX_TOOL_ROUNDS rounds.
+            // final answer. At most MAX_TOOL_ROUNDS rounds. One
+            // PhoneTaskGuard per user message caps run_phone_task
+            // at one call; a decisive outcome (denial / awaiting
+            // approval) ends the loop immediately.
+            val guard = com.musa.ai.connectors.PhoneTaskGuard()
             var rounds = 0
             while (rounds < com.musa.ai.connectors.ModelTools.MAX_TOOL_ROUNDS) {
                 val calls = parseFunctionCalls(reply)
@@ -1391,9 +1419,16 @@ object GeminiCloudClient {
                 modelContentOf(reply)?.let { contents.put(it) }
                 val responseParts = JSONArray()
                 for (call in calls) {
-                    val result = com.musa.ai.connectors.ModelTools
-                        .execute(call.name, call.argument)
-                    responseParts.put(functionResponsePart(call.name, result))
+                    val outcome = com.musa.ai.connectors.ModelTools
+                        .execute(call.name, call.args, guard, phoneTaskHandler)
+                    if (outcome.endLoop) {
+                        return@withContext Result.success(
+                            outcome.userText ?: outcome.resultText
+                        )
+                    }
+                    responseParts.put(
+                        functionResponsePart(call.name, outcome.resultText)
+                    )
                 }
                 contents.put(
                     JSONObject().put("role", "user").put("parts", responseParts)
